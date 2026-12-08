@@ -88,5 +88,7 @@ SWCLK ---> 9pin
 # UART standard
 TODO write UART standard
 
-# CAN standard
-TODO write CAN standard
+# CAN protocol
+
+The [shared CAN protocol reference](../../Include/README.md) defines frame
+layouts, commands, replies, and recovery after communication loss.
