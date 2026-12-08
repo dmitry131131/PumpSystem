@@ -1,109 +1,32 @@
 #include "BusConnection.h"
 
-CAN_TxHeaderTypeDef CreateRegistrationResponseHeader(uint32_t DeviceId) {
-  CAN_TxHeaderTypeDef TxHeader;
+#include <string.h>
 
-  TxHeader.StdId = DeviceId;
-  TxHeader.ExtId = 0;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 1;
-  TxHeader.TransmitGlobalTime = 0;
-
-  return TxHeader;
+// Sets the HAL metadata and the common type and sequence payload bytes.
+static CanTxFrame createFrame(uint16_t id, uint8_t type, uint8_t seq, uint8_t length) {
+  CanTxFrame frame = {
+      .header = {.StdId = id, .IDE = CAN_ID_STD, .RTR = CAN_RTR_DATA, .DLC = length},
+      .data = {[CAN_TYPE_OFFSET] = type, [CAN_SEQUENCE_OFFSET] = seq},
+  };
+  return frame;
 }
 
-void CreateRegistrationResponseData(uint8_t *TxData) {
-    TxData[0] = REGISTRATION_SUCCESS;   // Registration response code
+// Encodes the session in the payload before computing the CRC.
+CanTxFrame createSessionFrame(uint16_t id, uint8_t type, uint8_t seq, uint32_t session) {
+  CanTxFrame frame = createFrame(id, type, seq, CAN_REQUEST_LENGTH);
+  writeWireU32(&frame.data[CAN_REQUEST_SESSION_OFFSET], session);
+  frame.data[CAN_REQUEST_LENGTH - CAN_CRC_LENGTH] =
+      canFrameCrc(id, CAN_REQUEST_LENGTH, frame.data, 0);
+  return frame;
 }
 
-void CreateRegistrationDeclineData(uint8_t *TxData) {
-    TxData[0] = REGISTRATION_DECLINED; // Registration decline code
-}
-
-CAN_TxHeaderTypeDef CreateStartCommandHeader() {
-  CAN_TxHeaderTypeDef TxHeader;
-
-  TxHeader.StdId = COMMAND_START;
-  TxHeader.ExtId = 0;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 0;
-  TxHeader.TransmitGlobalTime = 0;
-
-  return TxHeader;
-}
-
-CAN_TxHeaderTypeDef CreateStopCommandHeader() {
-  CAN_TxHeaderTypeDef TxHeader;
-
-  TxHeader.StdId = COMMAND_STOP;
-  TxHeader.ExtId = 0;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 0;
-  TxHeader.TransmitGlobalTime = 0;
-
-  return TxHeader;
-}
-
-CAN_TxHeaderTypeDef CreateRotationOperationHeader(uint32_t DeviceId) {
-  CAN_TxHeaderTypeDef TxHeader;
-
-  TxHeader.StdId = DeviceId;
-  TxHeader.ExtId = 0;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 8;
-  TxHeader.TransmitGlobalTime = 0;
-
-  return TxHeader;
-}
-
-CAN_TxHeaderTypeDef CreateStartExecutionHeader(uint32_t DeviceId) {
-  CAN_TxHeaderTypeDef TxHeader = {0};
-  TxHeader.StdId = DeviceId;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 1;
-  return TxHeader;
-}
-
-void CreateStartExecutionData(uint8_t *TxData) {
-  TxData[0] = START_EXECUTION;
-}
-
-void CreateRotationOperationData(uint8_t* TxData, enum RotationDirection direction, float degree, uint8_t RPM) {
-  union {
-    float f;
-    uint8_t bytes[4];
-  } converter;
-
-  TxData[0] = DATA_PACKAGE;
-  TxData[1] = ROTATION;
-  TxData[2] = direction;
-
-  converter.f = degree;
-  for (size_t i = 0; i < sizeof(converter.bytes) / sizeof(uint8_t); ++i) {
-    TxData[3 + i] = converter.bytes[i];
-  }
-
-  TxData[7] = RPM;
-}
-
-CAN_TxHeaderTypeDef CreateClearDataBufferHeader(uint32_t DeviceId) {
-  CAN_TxHeaderTypeDef TxHeader;
-
-  TxHeader.StdId = DeviceId;
-  TxHeader.ExtId = 0;
-  TxHeader.RTR = CAN_RTR_DATA;
-  TxHeader.IDE = CAN_ID_STD;
-  TxHeader.DLC = 1;
-  TxHeader.TransmitGlobalTime = 0;
-
-  return TxHeader;
-}
-
-void CreateClearDataBufferData(uint8_t* TxData) {
-  TxData[0] = CLEAR_DATA_BUFFER;
+// Copies operation parameters and computes the CRC with the implicit session.
+CanTxFrame createOperationFrame(uint16_t id, uint8_t type, uint8_t seq, const uint8_t *parameters,
+                                uint32_t session) {
+  uint8_t length = canOperationLength(type);
+  CanTxFrame frame = createFrame(id, type, seq, length);
+  memcpy(&frame.data[CAN_PARAMETERS_OFFSET], parameters,
+         length - CAN_PARAMETERS_OFFSET - CAN_CRC_LENGTH);
+  frame.data[length - CAN_CRC_LENGTH] = canFrameCrc(id, length, frame.data, session);
+  return frame;
 }

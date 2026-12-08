@@ -29,19 +29,18 @@ public:
   void close() noexcept;
 
   // Writes and logs a UART frame. Throws if the write is incomplete.
-  void send(const UART_Message &message);
+  void send(const UartFrame &message);
 
   // Reads, logs, and validates a complete frame. Retains partial data for the
   // next call.
-  std::optional<UART_Message> receive();
+  std::optional<UartFrame> receive();
 
   // Logs a search status with an optional port and error detail.
   void logSearchEvent(std::string_view status, std::string_view port = {},
                       std::string_view detail = {});
 
   // Logs the cause of an established connection failing.
-  void logConnectionLoss(std::string_view port,
-                         std::string_view detail) noexcept;
+  void logConnectionLoss(std::string_view port, std::string_view detail) noexcept;
 
 private:
   // Opens the shared log in append mode if needed.
@@ -51,24 +50,24 @@ private:
   void finishLogLine();
 
   // Writes a timestamped transport event with optional port and details.
-  void logEvent(std::string_view event, std::string_view status,
-                std::string_view port, std::string_view detail);
+  void logEvent(std::string_view event, std::string_view status, std::string_view port,
+                std::string_view detail);
 
   // Records the frame direction, decoded fields, and raw bytes.
-  void logFrame(std::string_view direction, const UART_Message &message,
+  void logFrame(std::string_view direction, const UartFrame &message,
                 std::span<const std::uint8_t> bytes);
 
-  serial::Serial port_;
-  std::ofstream log_;
-  std::array<std::uint8_t, sizeof(UART_Message)> incoming_{};
-  std::size_t received_ = 0;
+  serial::Serial port; // Owns the serial device for the active session.
+  std::array<std::uint8_t, UART_FRAME_LENGTH> incoming{}; // Bytes of the frame being received.
+  std::size_t received = 0; // Number of valid bytes currently in incoming.
+
+  std::ofstream log; // Append-only transport and connection event log.
 };
 
 // Builds a UART data frame with a single message type byte.
-UART_Message uartDataMessage(std::uint8_t deviceId, UART_Data_Type type);
+UartFrame uartDataMessage(std::uint8_t deviceId, UartDataType type);
 
 // Encodes rotation direction, angle in degrees, and speed in RPM into a UART
 // frame.
-UART_Message uartRotationMessage(std::uint8_t deviceId,
-                                 RotationDirection direction, float degrees,
-                                 std::uint8_t rpm);
+UartFrame uartRotationMessage(std::uint8_t deviceId, RotationDirection direction, float degrees,
+                              std::uint8_t rpm);

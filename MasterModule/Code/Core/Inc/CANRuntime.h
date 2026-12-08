@@ -1,9 +1,15 @@
 #pragma once
+
 #include "stm32f1xx_hal.h"
 
-#include "UART.h"
+#include "Device.h"
 #include "FIFO.h"
 
-void CANRuntime(fifo_t CANRxFIFO, fifo_t CANTxFIFO);
-void CANAttendanceRuntime(fifo_t CANTxFIFO);
-void CANTxRuntime(CAN_HandleTypeDef *hcan, fifo_t CANTxFIFO);
+// Services one iteration of CAN reception, timeouts, and frame transmission.
+void serviceCan(CAN_HandleTypeDef *can, fifo_t rxQueue);
+
+// Adds a command to one pump's queue if its session and queue allow it.
+void queuePumpCommand(uint8_t pumpId, struct PumpCommand command);
+
+// Applies a general stop by prioritizing a stop command for every known pump.
+void stopAllPumps(void);

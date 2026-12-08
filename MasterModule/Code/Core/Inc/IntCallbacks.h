@@ -1,10 +1,10 @@
 /**
  ******************************************************************************
  * @file    IntCallbacks.h
- * @brief   Колбэки HAL, вызываемые из обработчиков прерываний.
+ * @brief   HAL callbacks invoked by interrupt handlers.
  *
- * Реализация — в IntCallbacks.c. Перечислены явно, чтобы было видно,
- * какие слабые (weak) функции HAL переопределены приложением.
+ * IntCallbacks.c implements these callbacks. The declarations show
+ * which weak HAL functions the application overrides.
  ******************************************************************************
  */
 
@@ -13,12 +13,19 @@
 
 #include "stm32f1xx_hal.h"
 
-HAL_StatusTypeDef StartMonitorUartRx(UART_HandleTypeDef *huart);
+// Ask the HAL to receive the next Monitor byte by interrupt.
+HAL_StatusTypeDef startMonitorUartRx(UART_HandleTypeDef *huart);
+// Append a valid pump-originated CAN frame to the receive queue.
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can);
+// Record the latest CAN HAL error for diagnostics.
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *can);
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin);
+// Handle the board bus signal on the configured EXTI pin.
+void HAL_GPIO_EXTI_Callback(uint16_t gpioPin);
+// Accumulate one Monitor byte and restart reception.
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
+// Discard a damaged UART burst and resume receiving.
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart);
+// Provide the HAL completion hook for Monitor transmission.
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart);
 
 #endif /* INT_CALLBACKS_H */

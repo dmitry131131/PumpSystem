@@ -1,15 +1,9 @@
 #pragma once
+
 #include "UARTConnectionConfig.h"
 
-UART_Message GetUARTMessageFromBareData(uint8_t Data[sizeof(UART_Message)]);
+// Builds a one-byte UART data payload addressed to the given device.
+UartFrame createUartDataFrame(uint8_t deviceId, UartDataType type);
 
-UART_Message CreateUARTMasterResponseMessage();
-UART_Message CreateUARTResponseMessage(void);
-
-UART_Message CreateUARTDeviceOnlineMessage(uint8_t DeviceId);
-UART_Message CreateUARTDeviceOfflineMessage(uint8_t DeviceId);
-
-UART_Message CreateUARTForwardLockReachedMessage(uint8_t DeviceId);
-UART_Message CreateUARTForwardLockReleasedMessage(uint8_t DeviceId);
-UART_Message CreateUARTReverseLockReachedMessage(uint8_t DeviceId);
-UART_Message CreateUARTReverseLockReleasedMessage(uint8_t DeviceId);
+// Reads the type and device address from the older UART header layout.
+UartFrame decodeLegacyUartHeader(uint8_t data[sizeof(UartFrame)]);

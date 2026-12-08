@@ -1,12 +1,3 @@
-/**
- ******************************************************************************
- * @file    IntCallbacks.c
- * @brief   Прикладные колбэки HAL, вызываемые из обработчиков прерываний.
- *
- * Сюда перенесён весь блок «USER CODE 0» из бывшего main.c.
- ******************************************************************************
- */
-
 #include "Board.h"
 #include "BoardConfig.h"
 #include "BusConnection.h"
@@ -14,79 +5,71 @@
 #include "State.h"
 
 // A complete 11-byte frame at 115200 baud takes about 1 ms on the wire.
-static const uint32_t uartRxGapMs = 25U;
-static UART_Message uartRxMessage;
+static const uint32_t UART_RX_GAP_MS = 25U;
+static UartFrame uartRxMessage;
 static uint8_t uartRxByte;
 static size_t uartRxSize;
 static uint32_t uartRxLastTick;
 static bool uartRxDropUntilGap;
 
-HAL_StatusTypeDef StartMonitorUartRx(UART_HandleTypeDef *huart)
-{
+// Arm a one-byte receive into the storage shared with the HAL callback.
+HAL_StatusTypeDef startMonitorUartRx(UART_HandleTypeDef *huart) {
   return HAL_UART_Receive_IT(huart, &uartRxByte, 1U);
 }
 
 /**
- * @brief  Пришло сообщение в CAN FIFO0.
- *         Отфильтровываем по своему ID и кладём в CANRxFIFO.
+ * @brief  Handles a new frame in CAN FIFO0.
+ *         Accepts replies whose CAN IDs identify the sending pump.
  */
-void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can)
-{
-  CANRxMessage NewMessage = {};
+void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can) {
+  CanRxFrame frame = {};
 
-  if (HAL_CAN_GetRxMessage(can, CAN_RX_FIFO0, &NewMessage.Header,
-                           NewMessage.RxData) != HAL_OK) {
+  if (HAL_CAN_GetRxMessage(can, CAN_RX_FIFO0, &frame.header, frame.data) != HAL_OK) {
     return;
   }
-  if (NewMessage.Header.IDE != CAN_ID_STD || NewMessage.Header.RTR != CAN_RTR_DATA ||
-      NewMessage.Header.StdId != MY_ID) {
+  if (frame.header.IDE != CAN_ID_STD || frame.header.RTR != CAN_RTR_DATA ||
+      frame.header.StdId < CAN_PUMP_REPLY_BASE ||
+      frame.header.StdId > CAN_PUMP_REPLY_BASE + UINT8_MAX) {
     return;
   }
-  if (NewMessage.Header.DLC < 1) {
+  if (frame.header.DLC < CAN_MIN_PAYLOAD_LENGTH || frame.header.DLC > CAN_MAX_PAYLOAD_LENGTH) {
     return;
   }
 
-  // TODO check return value of fifo add
-  fifo_add(CANRxFIFO, &NewMessage);
+  // A dropped response is recovered by the command timeout or next poll.
+  fifo_add(canRxQueue, &frame);
 }
 
 /**
- * @brief  Ошибка шины CAN (error passive, bus-off и т.п.).
+ * @brief  Handles CAN bus errors, including error-passive and bus-off states.
  */
-void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *can)
-{
-  CAN_Error = HAL_CAN_GetError(&hcan);
-
-  // HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN, GPIO_PIN_RESET);
-}
+void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *can) { canError = HAL_CAN_GetError(&hcan); }
 
 /**
- * @brief  EXTI: сработал вход PB11 (сигнал с шины).
- *         Мигаем светодиодом и просим разобраться с UART-очередью.
+ * @brief  Handles the EXTI event for the bus signal on PB11.
+ *         Toggles the LED and requests processing of the UART queue.
  */
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
-{
+void HAL_GPIO_EXTI_Callback(uint16_t gpioPin) {
   HAL_GPIO_TogglePin(BOARD_LED_PORT, BOARD_LED_PIN);
 
-  if (GPIO_Pin != BOARD_WAKEUP_PIN) {
+  if (gpioPin != BOARD_WAKEUP_PIN) {
     return;
   }
 
-  NeedToUartActions = 1;
+  needUartActions = 1;
 }
 
 /**
  * @brief  Accumulate UART bytes into a frame and discard incomplete bursts after a gap.
  */
-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
-{
+void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
   // HAL can call this before its error callback. Leave recovery to that callback.
   if (huart != &huart1 || HAL_UART_GetError(huart) != HAL_UART_ERROR_NONE) {
     return;
   }
 
   const uint32_t now = HAL_GetTick();
-  if (now - uartRxLastTick >= uartRxGapMs) {
+  if (now - uartRxLastTick >= UART_RX_GAP_MS) {
     uartRxSize = 0;
     uartRxDropUntilGap = false;
   }
@@ -95,16 +78,16 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
   if (!uartRxDropUntilGap) {
     ((uint8_t *)&uartRxMessage)[uartRxSize++] = uartRxByte;
     if (uartRxSize == sizeof(uartRxMessage)) {
-      fifo_add(UARTRxFIFO, &uartRxMessage);
+      fifo_add(uartRxQueue, &uartRxMessage);
       uartRxSize = 0;
     }
   }
 
-  StartMonitorUartRx(huart);
+  startMonitorUartRx(huart);
 }
 
-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
-{
+// Clear the STM32 UART error and wait for the next gap before collecting a frame.
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
   if (huart != &huart1) {
     return;
   }
@@ -114,23 +97,11 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
   uartRxDropUntilGap = true;
   HAL_UART_AbortReceive(huart);
   __HAL_UART_CLEAR_OREFLAG(huart); // Read SR and DR to clear STM32F1 RX errors.
-  StartMonitorUartRx(huart);
+  startMonitorUartRx(huart);
 }
 
 /**
- * @brief  Передача по UART завершена.
- *         Отправка ведётся вручную из UARTRuntime(), здесь ничего не нужно.
+ * @brief  Handles completion of a UART transmission.
+ *         The main loop starts the next frame when the HAL reports ready.
  */
-void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
-{
-  // if (!fifo_is_empty(UARTTxFIFO)) {
-  //   // Pop already sent message from the TxFIFO
-  //   fifo_discard(UARTTxFIFO, 1, E_FIFO_FRONT);
-  // }
-  // if (fifo_is_empty(UARTTxFIFO)) {
-  //   return;
-  // }
-
-  // fifo_get(UARTTxFIFO, &UARTTxTmpMessage);
-  // HAL_UART_Transmit_IT(&huart1, (uint8_t*) &UARTTxTmpMessage, sizeof(UART_Message));
-}
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) { (void)huart; }

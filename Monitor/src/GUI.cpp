@@ -48,8 +48,8 @@ std::string writePumpConfiguration(GFile *file,
 #endif
 
 std::optional<int> pumpIdFromJson(const json &id) {
-  if (!id.is_number_integer() || id.get<double>() < PumpMonitor::minPumpId ||
-      id.get<double>() > PumpMonitor::maxPumpId) {
+  if (!id.is_number_integer() || id.get<double>() < PumpMonitor::MIN_PUMP_ID ||
+      id.get<double>() > PumpMonitor::MAX_PUMP_ID) {
     return std::nullopt;
   }
   return id.get<int>();
@@ -92,18 +92,18 @@ json snapshotJson(const PumpMonitor::Snapshot &state) {
   using enum PumpMonitor::Connection;
   const char *connection = "disconnected";
   switch (state.connection) {
-  case Disconnected:
+  case DISCONNECTED:
     break;
-  case Connecting:
+  case CONNECTING:
     connection = "connecting";
     break;
-  case Searching:
+  case SEARCHING:
     connection = "searching";
     break;
-  case CancellingSearch:
+  case CANCELLING_SEARCH:
     connection = "cancellingSearch";
     break;
-  case Connected:
+  case CONNECTED:
     connection = "connected";
     break;
   }
@@ -154,11 +154,11 @@ json snapshotJson(const PumpMonitor::Snapshot &state) {
           {"connectionError", state.connectionError},
           {"pumps", std::move(pumps)},
           {"rotation", std::move(rotation)},
-          {"maxTurns", PumpMonitor::maxTurns},
+          {"maxTurns", PumpMonitor::MAX_TURNS},
           {"calibration", std::move(calibration)},
-          {"microstepsPerTurn", PumpMonitor::microstepsPerTurn},
-          {"minPumpId", PumpMonitor::minPumpId},
-          {"maxPumpId", PumpMonitor::maxPumpId}};
+          {"microstepsPerTurn", PumpMonitor::MICROSTEPS_PER_TURN},
+          {"minPumpId", PumpMonitor::MIN_PUMP_ID},
+          {"maxPumpId", PumpMonitor::MAX_PUMP_ID}};
 }
 } // namespace
 
@@ -232,7 +232,7 @@ void GUI::registerCallbacks() {
       using enum PumpMonitor::RotationUnit;
       return reply(monitor_.rotate(*id, amount.get<double>(),
                                    direction == "forward" ? FORWARD : REVERSE,
-                                   byVolume ? Microliters : Turns));
+                                   byVolume ? MICROLITERS : TURNS));
     } catch (const json::exception &) {
       return reply("Некорректные параметры вращения.");
     }

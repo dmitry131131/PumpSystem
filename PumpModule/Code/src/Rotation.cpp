@@ -1,96 +1,101 @@
-#include <Arduino.h>
 #include "Rotation.hpp"
+
+#include <Arduino.h>
+
 #include "Config.hpp"
 
-const unsigned long MINUTE = 60000000L; // Microseconds in 1 minute
-
 namespace {
-void impuls(int microseconds) {
-    int impuls_duration = microseconds > 2 ? microseconds : 2; 
+constexpr unsigned long MICROSECONDS_PER_MINUTE = 60000000L;
+constexpr unsigned DEGREES_PER_TURN = 360;
+constexpr unsigned STEP_PULSE_US = 10;
+constexpr unsigned MIN_STEP_PULSE_US = 2;
 
-    digitalWrite(STEP_PIN, HIGH);
-    delayMicroseconds(impuls_duration);
-    digitalWrite(STEP_PIN, LOW);
+constexpr unsigned MS1_MASK = 1U << 0;
+constexpr unsigned MS2_MASK = 1U << 1;
+constexpr unsigned MS3_MASK = 1U << 2;
+
+// Emits one motor step while respecting the driver's minimum pulse width.
+void pulseStep(unsigned durationUs) {
+  const unsigned pulseUs = durationUs > MIN_STEP_PULSE_US ? durationUs : MIN_STEP_PULSE_US;
+  digitalWrite(STEP_PIN, HIGH);
+  delayMicroseconds(pulseUs);
+  digitalWrite(STEP_PIN, LOW);
 }
+
+// Writes the three microstep-selection inputs together by their bit mask.
+void writeMicrostepPins(unsigned mask) {
+  digitalWrite(MS1_PIN, (mask & MS1_MASK) ? HIGH : LOW);
+  digitalWrite(MS2_PIN, (mask & MS2_MASK) ? HIGH : LOW);
+  digitalWrite(MS3_PIN, (mask & MS3_MASK) ? HIGH : LOW);
 }
+} // namespace
 
-void rotate(RotationDirection direction, double degree, unsigned RPM, bool (*serviceCAN)()) {
-    digitalWrite(DIR_PIN, direction);   // Set direction
-    unsigned long impuls_period = MINUTE / (RPM * STEPS_PER_REV * get_microsteping_coeff());
-    digitalWrite(ENABLE_PIN, LOW);  // Enable driver
+// Drives the requested pulses and services CAN between steps while the motor is enabled.
+void rotate(RotationDirection direction, double angleDegrees, unsigned rpm, bool (*serviceCan)()) {
+  digitalWrite(DIR_PIN, direction);
+  const unsigned long stepPeriodUs =
+      MICROSECONDS_PER_MINUTE / (rpm * STEPS_PER_REV * microstepMultiplier());
+  digitalWrite(ENABLE_PIN, LOW);
 
-    size_t impuls_count = static_cast<unsigned>(degree * STEPS_PER_REV * get_microsteping_coeff() / 360);
-    for (size_t i = 0; i < impuls_count; ++i) {
-        unsigned long step_start = micros();
-        impuls(10);
-        if (serviceCAN && !serviceCAN()) {
-            break;
-        }
-        unsigned long elapsed = micros() - step_start;
-        if (elapsed < impuls_period) {
-            delayMicroseconds(impuls_period - elapsed);
-        }
+  const size_t stepCount = static_cast<unsigned>(angleDegrees * STEPS_PER_REV *
+                                                 microstepMultiplier() / DEGREES_PER_TURN);
+  for (size_t i = 0; i < stepCount; ++i) {
+    const unsigned long stepStartedUs = micros();
+    pulseStep(STEP_PULSE_US);
+    if (serviceCan && !serviceCan()) {
+      break;
     }
+    const unsigned long elapsedUs = micros() - stepStartedUs;
+    if (elapsedUs < stepPeriodUs) {
+      delayMicroseconds(stepPeriodUs - elapsedUs);
+    }
+  }
 
-    digitalWrite(ENABLE_PIN, HIGH);  // Disable driver
+  digitalWrite(ENABLE_PIN, HIGH);
 }
 
-unsigned get_microsteping_coeff() {
-  bool MS1 = digitalRead(MS1_PIN);
-  bool MS2 = digitalRead(MS2_PIN);
-  bool MS3 = digitalRead(MS3_PIN);
+// Decodes the pin selection, using 16 microsteps for an unrecognized combination.
+unsigned microstepMultiplier() {
+  const bool ms1 = digitalRead(MS1_PIN);
+  const bool ms2 = digitalRead(MS2_PIN);
+  const bool ms3 = digitalRead(MS3_PIN);
+  const unsigned mask = (ms1 ? MS1_MASK : 0U) | (ms2 ? MS2_MASK : 0U) | (ms3 ? MS3_MASK : 0U);
 
-  unsigned combined = MS1 | MS2 << 1U | MS3 << 2U;
-
-  switch (combined)
-  {
+  switch (mask) {
   case 0:
     return 1;
-  case 1:
+  case MS1_MASK:
     return 2;
-  case 2:
+  case MS2_MASK:
     return 4;
-  case 3:
+  case MS1_MASK | MS2_MASK:
     return 8;
-  case 7:
-    return 16;
-  
+  case MS1_MASK | MS2_MASK | MS3_MASK:
   default:
     return 16;
   }
 }
 
-void set_microsteping_coeff(unsigned coeff) {
-    switch (coeff)
-    {
-    case 1:
-        digitalWrite(MS1_PIN, LOW);
-        digitalWrite(MS2_PIN, LOW);
-        digitalWrite(MS3_PIN, LOW);
-        break;
-    case 2:
-        digitalWrite(MS1_PIN, HIGH);
-        digitalWrite(MS2_PIN, LOW);
-        digitalWrite(MS3_PIN, LOW);
-        break;
-    case 4:
-        digitalWrite(MS1_PIN, LOW);
-        digitalWrite(MS2_PIN, HIGH);
-        digitalWrite(MS3_PIN, LOW);
-        break;
-    case 8:
-        digitalWrite(MS1_PIN, HIGH);
-        digitalWrite(MS2_PIN, HIGH);
-        digitalWrite(MS3_PIN, LOW);
-        break;
-    case 16:
-        digitalWrite(MS1_PIN, HIGH);
-        digitalWrite(MS2_PIN, HIGH);
-        digitalWrite(MS3_PIN, HIGH);
-        break;
-    
-    default:
-        // TODO error handler
-        break;
-    }
+// Selects the driver's pin mask for the requested multiplier.
+void setMicrostepMultiplier(unsigned multiplier) {
+  switch (multiplier) {
+  case 1:
+    writeMicrostepPins(0);
+    break;
+  case 2:
+    writeMicrostepPins(MS1_MASK);
+    break;
+  case 4:
+    writeMicrostepPins(MS2_MASK);
+    break;
+  case 8:
+    writeMicrostepPins(MS1_MASK | MS2_MASK);
+    break;
+  case 16:
+    writeMicrostepPins(MS1_MASK | MS2_MASK | MS3_MASK);
+    break;
+  default:
+    // Keep the previous setting for unsupported multipliers.
+    break;
+  }
 }

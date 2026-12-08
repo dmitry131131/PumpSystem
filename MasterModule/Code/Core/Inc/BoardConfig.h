@@ -82,8 +82,7 @@
 #define BOARD_CAN_RX_FIFO_LOCKED  DISABLE
 #define BOARD_CAN_TTM             DISABLE  /* time triggered mode                */
 
-/* Фильтр приёма: принимаем всё, решение по StdId принимает прикладной код
-   (см. HAL_CAN_RxFifo0MsgPendingCallback -> сравнение с MY_ID). */
+/* Filter for incoming frames from the pumps. */
 #define BOARD_CAN_FILTER_BANK     0U
 
 /* ================================= UART =================================== */
@@ -145,10 +144,6 @@
    DISABLE: отключить оба интерфейса (для восстановления нужен reset). */
 #define BOARD_SWJ_CONFIG          AFIO_MAPR_SWJ_CFG_RESET
 
-/* ============================ Прикладной ID =============================== */
-/* CAN StdId, которым адресуются сообщения Master-модуля. */
-#define MY_ID                     100U
-
 /* ======================== Статические проверки ============================
    Сообщения намеренно на ASCII: GCC экранирует не-ASCII байты в тексте
    ошибки (\37777777720...) и сообщение становится нечитаемым.               */
@@ -178,7 +173,6 @@ _Static_assert(IS_CAN_MODE(BOARD_CAN_MODE), "Invalid CAN mode");
 _Static_assert(BOARD_CAN_BAUD > 0U && BOARD_CAN_BAUD <= 1000000U,
                "CAN bitrate must be within 1..1000000 bit/s");
 _Static_assert(IS_CAN_FILTER_BANK_SINGLE(BOARD_CAN_FILTER_BANK), "Invalid CAN filter bank");
-_Static_assert(IS_CAN_STDID(MY_ID), "Master ID must fit an 11-bit CAN identifier");
 
 _Static_assert((BOARD_SYSCLK_HZ % BOARD_AHB_DIV_NUM) == 0U,
                "Invalid AHB divider: SYSCLK not divisible");

@@ -1,23 +1,59 @@
 #include <Arduino.h>
+#include <avr/eeprom.h>
+#include <math.h>
 #include <string.h>
-#include "PinChangeInterrupt.h"
-#include "Config.hpp"
-#include "Rotation.hpp"
+
 #include "BusConnection.hpp"
-#include "BusConnectionConfig.h"
-#include "OperationBuffer.hpp"
+#include "Config.hpp"
 #include "FloatConverter.hpp"
+#include "OperationBuffer.hpp"
+#include "PinChangeInterrupt.h"
+#include "Rotation.hpp"
 
-void SwitchInterrupt();
+namespace {
 
-enum PumpStatus {
-  WAIT_FOR_MESSAGE,
-  EXECUTE,
-} status;
+// Whether the pump should take the next operation from its queue.
+enum class ExecutionState { WAIT_FOR_COMMAND, EXECUTE };
 
-static PumpState pumpState = PUMP_ENABLE;
+constexpr unsigned INITIAL_MICROSTEP_MULTIPLIER = 16;
+constexpr unsigned long HARDWARE_STARTUP_MS = 2000;
+constexpr unsigned long LIMIT_SWITCH_DEBOUNCE_MS = 50;
+constexpr float MAX_STEP_COUNT_EXCLUSIVE = 65536.0f;
+constexpr uint8_t SEQUENCE_HALF_RANGE = 128;
 
-static PumpState readPumpState() {
+// CAN connection and per-session command history.
+MCP2515 canController(CS_PIN);
+bool controllerReady;
+bool registeredWithMaster;
+uint16_t EEMEM bootCounter;
+uint32_t session;
+unsigned long lastRegistrationMs;
+unsigned long lastAttendanceMs;
+uint8_t nextSeq;
+can_frame lastCommand;
+CanCommandResult lastResult;
+
+// Limit switches and pending state notification.
+PumpState pumpState = PUMP_ENABLE;
+volatile bool limitSwitchChanged = false;
+bool limitNotificationPending = false;
+CanMessageType limitNotification;
+
+// Operation execution and the non-blocking wait timer.
+ExecutionState executionState = ExecutionState::WAIT_FOR_COMMAND;
+OperationBuffer operations;
+bool waitingActive = false;
+unsigned long waitStartedMs = 0;
+unsigned long waitDurationMs = 0;
+
+// Stops the driver immediately and leaves debouncing to the main loop.
+void onLimitSwitchInterrupt() {
+  limitSwitchChanged = true;
+  digitalWrite(ENABLE_PIN, HIGH);
+}
+
+// Reads the active-low limits, giving the reverse limit precedence.
+PumpState readPumpState() {
   if (digitalRead(REVERSE_SWITCH_PIN) == LOW) {
     return PUMP_BLOCKED_REVERSE;
   }
@@ -27,275 +63,331 @@ static PumpState readPumpState() {
   return PUMP_ENABLE;
 }
 
-MCP2515 mcp2515(CS_PIN);
-bool registeredInCAN = false;
-
-static bool attendancePending = false;
-static bool switchNotificationPending = false;
-static MessageType switchNotification;
-
-OperationBuffer opBuffer;
-
-// If need to send switch event to master
-volatile bool switch_event = false;
-
-// Non-blocking wait state for WAITING operation.
-// Allows CAN messages (e.g. COMMAND_STOP) to be processed during waiting.
-bool waiting_active = false;
-unsigned long wait_start_time = 0;  // millis() when waiting started
-unsigned long wait_duration = 0;    // How long to wait (from WaitingParams.duration_ms)
-
-void setup() {
-  // Set pins as output
-  pinMode(DIR_PIN,    OUTPUT);
-  pinMode(STEP_PIN,   OUTPUT);
-  pinMode(MS1_PIN,    OUTPUT);
-  pinMode(MS2_PIN,    OUTPUT);
-  pinMode(MS3_PIN,    OUTPUT);
+// Configures the motor driver, LEDs, and limit-switch interrupts.
+void initPumpPins() {
+  pinMode(DIR_PIN, OUTPUT);
+  pinMode(STEP_PIN, OUTPUT);
+  pinMode(MS1_PIN, OUTPUT);
+  pinMode(MS2_PIN, OUTPUT);
+  pinMode(MS3_PIN, OUTPUT);
   pinMode(ENABLE_PIN, OUTPUT);
-  // Set indicator pins
+
   pinMode(GREEN_INDICATOR_PIN, OUTPUT);
   digitalWrite(GREEN_INDICATOR_PIN, LOW);
-
   pinMode(RED_INDICATOR_PIN, OUTPUT);
   digitalWrite(RED_INDICATOR_PIN, LOW);
-  // Set safety switch pins
+
   pinMode(FORWARD_SWITCH_PIN, INPUT_PULLUP);
-  attachPCINT(digitalPinToPCINT(FORWARD_SWITCH_PIN), SwitchInterrupt, CHANGE);
+  attachPCINT(digitalPinToPCINT(FORWARD_SWITCH_PIN), onLimitSwitchInterrupt, CHANGE);
   pinMode(REVERSE_SWITCH_PIN, INPUT_PULLUP);
-  attachPCINT(digitalPinToPCINT(REVERSE_SWITCH_PIN), SwitchInterrupt, CHANGE);
-  
-  // Disable driver (active LOW)
+  attachPCINT(digitalPinToPCINT(REVERSE_SWITCH_PIN), onLimitSwitchInterrupt, CHANGE);
+
   digitalWrite(ENABLE_PIN, HIGH);
-  // Set microsteping
-  set_microsteping_coeff(16);
+  setMicrostepMultiplier(INITIAL_MICROSTEP_MULTIPLIER);
+}
 
-  // Delay for all device initialization
-  delay(2000);
+// Creates the first session for this boot and makes its registration immediately due.
+void initCanSession() {
+  // The upper word changes at boot. The lower word changes when a session expires.
+  const uint16_t boot = eeprom_read_word(&bootCounter) + 1U;
+  eeprom_update_word(&bootCounter, boot);
+  session = (static_cast<uint32_t>(boot) << 16) | 1U;
+  lastRegistrationMs = millis() - REGISTRATION_RETRY_MS;
+}
 
-  // Report a switch that was already pressed when the pump powered on.
-  pumpState = readPumpState();
+// Pauses execution, keeping queued operations available for a future start.
+void pauseExecution() {
+  executionState = ExecutionState::WAIT_FOR_COMMAND;
+  waitingActive = false;
+}
 
-  // CAN configuration
-  if(CANInitialization(mcp2515) == MCP2515::ERROR_OK) {
-    registeredInCAN = true;
-    digitalWrite(GREEN_INDICATOR_PIN, HIGH);
+// Disables the driver and pauses the current rotation or wait.
+CanCommandResult stopExecution() {
+  digitalWrite(ENABLE_PIN, HIGH);
+  pauseExecution();
+  return CAN_ACCEPTED;
+}
+
+// Starts queued work if there is at least one operation.
+CanCommandResult startExecution() {
+  if (operations.isEmpty()) {
+    return CAN_BUFFER_EMPTY;
+  }
+  executionState = ExecutionState::EXECUTE;
+  return CAN_ACCEPTED;
+}
+
+// Discards the queued operations and cancels the current wait.
+CanCommandResult clearOperationQueue() {
+  operations.clear();
+  pauseExecution();
+  return CAN_ACCEPTED;
+}
+
+// Queues an operation and waits for a start command before executing it.
+CanCommandResult queueOperation(const PumpOperation &operation) {
+  if (!operations.push(operation)) {
+    return CAN_BUFFER_FULL;
+  }
+  executionState = ExecutionState::WAIT_FOR_COMMAND;
+  return CAN_ACCEPTED;
+}
+
+// Checks the rotation parameters against the motor speed and AVR step-counter limits.
+bool isRotationValid(float angleDegrees, uint8_t rpm) {
+  const float steps = angleDegrees * STEPS_PER_REV * microstepMultiplier() / 360;
+  return isfinite(angleDegrees) && angleDegrees >= 0 && steps < MAX_STEP_COUNT_EXCLUSIVE &&
+         rpm >= PUMP_MIN_RPM && rpm <= PUMP_MAX_RPM;
+}
+
+// Decodes the rotation payload and queues it if the motor can execute it.
+CanCommandResult queueRotation(const can_frame &frame) {
+  const float angleDegrees = FloatConverter::bytesToFloat(&frame.data[CAN_PARAMETERS_OFFSET]);
+  const uint8_t flags = frame.data[CAN_ROTATION_FLAGS_OFFSET];
+  const uint8_t rpm = flags >> CAN_ROTATION_RPM_SHIFT;
+  if (!isRotationValid(angleDegrees, rpm)) {
+    return CAN_INVALID_COMMAND;
+  }
+
+  PumpOperation operation = {};
+  operation.code = ROTATION;
+  operation.params.rotation = {static_cast<RotationDirection>(flags & CAN_ROTATION_DIRECTION_MASK),
+                               angleDegrees, rpm};
+  return queueOperation(operation);
+}
+
+// Decodes the duration of a wait operation and queues it.
+CanCommandResult queueWait(const can_frame &frame) {
+  PumpOperation operation = {};
+  operation.code = WAITING;
+  operation.params.waiting.durationMs = readWireU32(&frame.data[CAN_PARAMETERS_OFFSET]);
+  return queueOperation(operation);
+}
+
+// Routes a validated addressed command to its operation or execution handler.
+CanCommandResult applyCommand(const can_frame &frame) {
+  switch (frame.data[CAN_TYPE_OFFSET]) {
+  case STOP_EXECUTION:
+    return stopExecution();
+  case START_EXECUTION:
+    return startExecution();
+  case CLEAR_DATA_BUFFER:
+    return clearOperationQueue();
+  case ROTATE:
+    return queueRotation(frame);
+  case QUEUE_WAIT:
+    return queueWait(frame);
+  default:
+    return CAN_INVALID_COMMAND;
   }
 }
 
-namespace {
-
-bool serviceCAN() {
-  CANTxRuntime(mcp2515);
-  if (switch_event) {
+// Checks the address, wire length, CRC, and session of a master-originated frame.
+bool acceptsFrame(const can_frame &frame) {
+  if (frame.can_id != PUMP_CAN_ID || frame.can_dlc < CAN_MIN_PAYLOAD_LENGTH ||
+      frame.can_dlc > CAN_MAX_PAYLOAD_LENGTH) {
     return false;
   }
-
-  can_frame frame;
-  if (ReadQueuedCANMessage(frame)) {
-    switch (frame.can_id) {
-
-    case COMMAND_STOP:
-      digitalWrite(ENABLE_PIN, HIGH);
-      status = WAIT_FOR_MESSAGE;
-      waiting_active = false;
-      return false;
-
-    case COMMAND_START:
-      status = EXECUTE;
-      break;
-
-    case MY_ID:
-      if (frame.can_dlc == 0) {
-        break;
-      }
-
-      switch (frame.data[0]) {
-      case START_EXECUTION:
-        if (frame.can_dlc == 1) {
-          status = EXECUTE;
-        }
-        break;
-
-      case ATTENDANCE_REQUEST:
-        if (frame.can_dlc == 1) {
-          attendancePending = true;
-        }
-        break;
-
-      case DATA_PACKAGE: {
-        status = WAIT_FOR_MESSAGE;
-        if (frame.can_dlc < 2) {
-          break;
-        }
-
-        Operation operation = {};
-        operation.opCode = static_cast<OperationCode>(frame.data[1]);
-        switch (operation.opCode) {
-        case ROTATION:
-          if (frame.can_dlc != 8) {
-            break;
-          }
-          operation.params.rotation.direction = static_cast<RotationDirection>(frame.data[2]);
-          operation.params.rotation.degree = FloatConverter::bytesToFloat(&frame.data[3]);
-          operation.params.rotation.RPM = frame.data[7];
-          opBuffer.push(operation);
-          break;
-
-        case WAITING: {
-          if (frame.can_dlc < 6) {
-            break;
-          }
-          uint32_t duration;
-          memcpy(&duration, &frame.data[2], sizeof(duration));
-          operation.params.waiting.duration_ms = duration;
-          opBuffer.push(operation);
-          break;
-        }
-
-        default:
-          break;
-        }
-        break;
-      }
-
-      case CLEAR_DATA_BUFFER:
-        opBuffer.clear();
-        waiting_active = false;
-        status = WAIT_FOR_MESSAGE;
-        break;
-
-      default:
-        break;
-      }
-      break;
-
-    default:
-      break;
-    }
-  }
-
-  if (attendancePending &&
-      QueueAttendanceResponse(pumpState)) {
-    attendancePending = false;
-  }
-  return !switch_event;
+  const uint8_t type = frame.data[CAN_TYPE_OFFSET];
+  const bool carriesOperation = type == ROTATE || type == QUEUE_WAIT;
+  const uint8_t length = carriesOperation ? canOperationLength(type) : CAN_REQUEST_LENGTH;
+  return frame.can_dlc == length &&
+         isCanFrameValid(PUMP_CAN_ID, length, frame.data, carriesOperation ? session : 0) &&
+         (carriesOperation || readWireU32(&frame.data[CAN_REQUEST_SESSION_OFFSET]) == session);
 }
 
+// Applies a new command once and replays the cached reply for exact duplicates.
+// Returns false when a new stop command should interrupt an active rotation.
+bool handlePumpCommand(const can_frame &frame) {
+  const uint8_t type = frame.data[CAN_TYPE_OFFSET];
+  const uint8_t seq = frame.data[CAN_SEQUENCE_OFFSET];
+  // A stop may skip a sequence the master cancelled while waiting for its ACK.
+  const uint8_t ahead = seq - nextSeq;
+  const bool isNew = ahead == 0 || (type == STOP_EXECUTION && ahead < SEQUENCE_HALF_RANGE);
+  if (isNew) {
+    lastResult = applyCommand(frame);
+    lastCommand = frame;
+    nextSeq = seq + 1;
+  } else if (frame.can_dlc != lastCommand.can_dlc ||
+             memcmp(frame.data, lastCommand.data, frame.can_dlc) != 0) {
+    return true;
+  }
+
+  const bool accepted = lastResult == CAN_ACCEPTED;
+  queueCanReply(accepted ? COMMAND_ACK : COMMAND_NACK, seq,
+                accepted ? type : static_cast<uint8_t>(lastResult), session);
+  return !isNew || type != STOP_EXECUTION;
 }
 
-void loop() {
-  if (!registeredInCAN) {
+// Routes valid frames for the current session and reports whether motion may continue.
+bool handleFrame(const can_frame &frame, unsigned long nowMs) {
+  if (!acceptsFrame(frame)) {
+    return true;
+  }
+
+  const uint8_t type = frame.data[CAN_TYPE_OFFSET];
+  if (type == REGISTRATION_SUCCESS && !registeredWithMaster) {
+    registeredWithMaster = true;
+    lastAttendanceMs = nowMs;
+    digitalWrite(GREEN_INDICATOR_PIN, HIGH);
+  }
+  if (!registeredWithMaster || type == REGISTRATION_SUCCESS || type == REGISTRATION_DECLINED) {
+    return true;
+  }
+  if (type == ATTENDANCE_REQUEST) {
+    lastAttendanceMs = nowMs;
+    queueCanReply(ATTENDANCE_RESPONSE, frame.data[CAN_SEQUENCE_OFFSET], pumpState, session);
+    return true;
+  }
+  return handlePumpCommand(frame);
+}
+
+// Expires a lost master session, resets command history, and makes registration due again.
+void expireCanSession(unsigned long nowMs) {
+  if (!registeredWithMaster || nowMs - lastAttendanceMs < MASTER_ATTENDANCE_TIMEOUT_MS) {
     return;
   }
 
-  // If switch event captured
-  if (switch_event) {
-    switch_event = false;
-    status = WAIT_FOR_MESSAGE;
-    waiting_active = false;  // Reset waiting state
-    delay(50);
+  registeredWithMaster = false;
+  digitalWrite(GREEN_INDICATOR_PIN, LOW);
+  ++session;
+  if (static_cast<uint16_t>(session) == 0) {
+    eeprom_update_word(&bootCounter, static_cast<uint16_t>(session >> 16));
+    ++session;
+  }
+  nextSeq = 0;
+  lastCommand.can_dlc = 0;
+  clearOperationQueue();
+  lastRegistrationMs = nowMs - REGISTRATION_RETRY_MS;
+}
 
-    PumpState newState = readPumpState();
-    if (newState != pumpState) {
-      MessageType event;
-      if (newState == PUMP_BLOCKED_FORWARD) {
-        event = FORWARD_LOCK_REACHED;
-      } else if (newState == PUMP_BLOCKED_REVERSE) {
-        event = REVERSE_LOCK_REACHED;
-      } else {
-        event = pumpState == PUMP_BLOCKED_FORWARD ? FORWARD_LOCK_RELEASED : REVERSE_LOCK_RELEASED;
-      }
-      pumpState = newState;
-      switchNotification = event;
-      switchNotificationPending = true;
-    }
+// Advances CAN traffic and returns false when the motor should stop the current rotation.
+bool serviceCan() {
+  serviceCanTx(canController);
+  if (limitSwitchChanged) {
+    return false;
   }
 
-  if (switchNotificationPending && QueueSwitchEventMessage(switchNotification)) {
-    switchNotificationPending = false;
+  const auto nowMs = millis();
+  expireCanSession(nowMs);
+  if (!registeredWithMaster && nowMs - lastRegistrationMs >= REGISTRATION_RETRY_MS &&
+      queueCanRegistration(session)) {
+    lastRegistrationMs = nowMs;
   }
 
-  serviceCAN();
+  can_frame frame;
+  return (!dequeueCanFrame(frame) || handleFrame(frame, nowMs)) && !limitSwitchChanged;
+}
 
-  // Normal work
-  switch (status)
-  {
-  case WAIT_FOR_MESSAGE:
-    break;
-
-  case EXECUTE: {
-    if (opBuffer.isEmpty()) {
-      status = WAIT_FOR_MESSAGE;
-      break;
-    }
-
-    Operation* operation = opBuffer.peek();
-    if (operation == nullptr) {
-      status = WAIT_FOR_MESSAGE;
-      break;
-    }
-
-    switch (operation->opCode)
-    {
-    case ROTATION: {
-      // If locked in this direction - transition to WAIT_FOR_MESSAGE
-      if (pumpState == PUMP_BLOCKED_FORWARD &&
-          operation->params.rotation.direction == FORWARD) {
-        status = WAIT_FOR_MESSAGE;
-        break;
-      }
-      if (pumpState == PUMP_BLOCKED_REVERSE &&
-          operation->params.rotation.direction == REVERSE) {
-        status = WAIT_FOR_MESSAGE;
-        break;
-      }
-
-      // Keep a copy while CAN commands can modify the buffer during rotation.
-      RotationParams rotation = operation->params.rotation;
-      opBuffer.pop();
-      digitalWrite(RED_INDICATOR_PIN, HIGH);
-      rotate(rotation.direction, rotation.degree, rotation.RPM, serviceCAN);
-      digitalWrite(RED_INDICATOR_PIN, LOW);
-
-      break;
-    }
-
-    case WAITING: {
-      if (!waiting_active) {
-        // Start waiting
-        waiting_active = true;
-        wait_start_time = millis();
-        wait_duration = operation->params.waiting.duration_ms;
-        break;  // Return to loop start — CAN processed next iteration
-      }
-
-      // Check if wait is done
-      if (millis() - wait_start_time >= wait_duration) {
-        waiting_active = false;
-        opBuffer.pop();  // Remove completed operation
-      }
-      // If not done — just break, next loop() iteration processes CAN first
-      break;
-    }
-
-    default:
-      // Unknown operation - skip it
-      opBuffer.pop();
-      break;
-    }
-
-    break;
-  }
-  
+// Selects the notification corresponding to an observed limit transition.
+CanMessageType limitTransition(PumpState previous, PumpState current) {
+  switch (current) {
+  case PUMP_BLOCKED_FORWARD:
+    return FORWARD_LOCK_REACHED;
+  case PUMP_BLOCKED_REVERSE:
+    return REVERSE_LOCK_REACHED;
   default:
-    break;
+    return previous == PUMP_BLOCKED_FORWARD ? FORWARD_LOCK_RELEASED : REVERSE_LOCK_RELEASED;
   }
 }
 
-void SwitchInterrupt() {
-  switch_event = true;
-  // Disable driver (active LOW)
-  digitalWrite(ENABLE_PIN, HIGH);
+// Debounces a limit interrupt and reports any change to the master.
+void serviceLimitSwitches() {
+  if (limitSwitchChanged) {
+    limitSwitchChanged = false;
+    pauseExecution();
+    delay(LIMIT_SWITCH_DEBOUNCE_MS);
+
+    const PumpState newState = readPumpState();
+    if (newState != pumpState) {
+      limitNotification = limitTransition(pumpState, newState);
+      pumpState = newState;
+      operations.clear();
+      limitNotificationPending = true;
+    }
+  }
+
+  if (registeredWithMaster && limitNotificationPending &&
+      queueCanReply(limitNotification, 0, pumpState, session)) {
+    limitNotificationPending = false;
+  }
 }
 
+// Runs the rotation unless its direction is blocked by the corresponding limit.
+void executeRotation(RotationParams rotation) {
+  if ((pumpState == PUMP_BLOCKED_FORWARD && rotation.direction == FORWARD) ||
+      (pumpState == PUMP_BLOCKED_REVERSE && rotation.direction == REVERSE)) {
+    executionState = ExecutionState::WAIT_FOR_COMMAND;
+    return;
+  }
+
+  // The copied parameters remain valid even if CAN processing changes the queue.
+  operations.pop();
+  digitalWrite(RED_INDICATOR_PIN, HIGH);
+  rotate(rotation.direction, rotation.angleDegrees, rotation.rpm, serviceCan);
+  digitalWrite(RED_INDICATOR_PIN, LOW);
+}
+
+// Starts or completes a non-blocking wait so the main loop can keep serving CAN.
+void executeWait(const WaitingParams &wait) {
+  if (!waitingActive) {
+    waitingActive = true;
+    waitStartedMs = millis();
+    waitDurationMs = wait.durationMs;
+    return;
+  }
+
+  if (millis() - waitStartedMs >= waitDurationMs) {
+    waitingActive = false;
+    operations.pop();
+  }
+}
+
+// Dispatches the next operation while execution is active.
+void serviceOperations() {
+  if (executionState != ExecutionState::EXECUTE) {
+    return;
+  }
+
+  const PumpOperation *operation = operations.peek();
+  if (!operation) {
+    executionState = ExecutionState::WAIT_FOR_COMMAND;
+    return;
+  }
+
+  switch (operation->code) {
+  case ROTATION:
+    executeRotation(operation->params.rotation);
+    break;
+  case WAITING:
+    executeWait(operation->params.waiting);
+    break;
+  default:
+    operations.pop();
+    break;
+  }
+}
+} // namespace
+
+// Initializes hardware, samples the initial limit state, and creates a CAN session.
+void setup() {
+  initPumpPins();
+  delay(HARDWARE_STARTUP_MS);
+  pumpState = readPumpState();
+  initCanSession();
+}
+
+// Brings CAN online and serves the limit switches, CAN traffic, and operation queue.
+void loop() {
+  if (!controllerReady) {
+    controllerReady = initCan(canController) == MCP2515::ERROR_OK;
+    if (!controllerReady) {
+      delay(REGISTRATION_RETRY_MS);
+      return;
+    }
+  }
+
+  serviceLimitSwitches();
+  serviceCan();
+  serviceOperations();
+}

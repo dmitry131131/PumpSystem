@@ -1,7 +1,7 @@
 /**
  ******************************************************************************
  * @file    State.c
- * @brief   Определения глобального состояния приложения (см. State.h).
+ * @brief   Defines the global application state declared in State.h.
  ******************************************************************************
  */
 
@@ -9,24 +9,21 @@
 
 /* ------------------------------- CAN ------------------------------------- */
 
-uint32_t TxMailbox = 0;
-uint32_t CAN_Error = 0;
-HAL_StatusTypeDef HAL_Error;
-fifo_t CANRxFIFO = NULL;
-fifo_t CANTxFIFO = NULL;
+uint32_t canError = 0;
+HAL_StatusTypeDef halError;
+fifo_t canRxQueue = NULL;
 
 /* ------------------------------- UART ------------------------------------ */
 
-UART_Message UARTTxTmpMessage = {};
-fifo_t UARTRxFIFO = NULL;
-fifo_t UARTTxFIFO = NULL;
+UartFrame uartTxFrame = {};
+fifo_t uartRxQueue = NULL;
+fifo_t uartTxQueue = NULL;
 
-/* ----------------------------- Приложение -------------------------------- */
+/* ----------------------------- Application ------------------------------- */
 
-int RegisteredByMonitor = 0;  // TODO bool
+int registeredByMonitor = 0;
 
-// TODO Rewrite this to Hash Table
-struct PumpList Pumps = {};
+struct PumpList pumps = {};
 
-int NeedToUartActions = 0;
-int NeedToCANAction = 0;
+int needUartActions = 0;
+int needCanAction = 0;

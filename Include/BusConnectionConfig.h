@@ -1,9 +1,8 @@
 #ifndef BUS_CONNECTION_H
 #define BUS_CONNECTION_H
 
-enum CommandsID { COMMAND_STOP = 0x1, COMMAND_START = 0x2 };
-
-enum MessageType {
+// Message codes in the CAN frame payload shared by master and pump.
+enum CanMessageType {
   REGISTRATION_REQUEST = 0x10,
   REGISTRATION_SUCCESS = 0x11,
   REGISTRATION_DECLINED = 0x12,
@@ -13,47 +12,55 @@ enum MessageType {
   REVERSE_LOCK_REACHED = 0x15,
   REVERSE_LOCK_RELEASED = 0x16,
 
-  DATA_PACKAGE = 0x20,
+  ROTATE = 0x20,
   CLEAR_DATA_BUFFER = 0x21,
-  START_EXECUTION = 0x22, // Addressed start
+  START_EXECUTION = 0x22,
+  STOP_EXECUTION = 0x23,
+  QUEUE_WAIT = 0x24,
 
   ATTENDANCE_REQUEST = 0x30,
-  ATTENDANCE_RESPONSE = 0x31
+  ATTENDANCE_RESPONSE = 0x31,
+  COMMAND_ACK = 0x32,
+  COMMAND_NACK = 0x33
 };
 
+// Motor directions as encoded in CAN and UART payloads.
 enum RotationDirection { REVERSE = 0, FORWARD = 1 };
 
-/* ATTENDANCE_REQUEST: [type], addressed to the pump.
-   ATTENDANCE_RESPONSE: [type, pump ID, PumpState], addressed to master. */
+// Pump availability and active motor limit.
 enum PumpState {
   PUMP_ENABLE = 0,
   PUMP_BLOCKED_FORWARD = 1,
   PUMP_BLOCKED_REVERSE = 2,
-  PUMP_DISABLE = 3 /* Offline state tracked by the master. */
+  PUMP_DISABLE = 3 // Offline state tracked by the master.
 };
 
+// Selects the parameters of a queued pump operation.
 enum OperationCode { ROTATION = 0x01, WAITING = 0x02 };
 
-// Rotation operation parameters
+enum { PUMP_MIN_RPM = 2, PUMP_MAX_RPM = 16 };
+
+// Parameters of one motor rotation.
 struct RotationParams {
-  enum RotationDirection direction;
-  float degree;
-  unsigned RPM; // [2 - 16] RPM
+  enum RotationDirection direction; // Requested direction of travel.
+  float angleDegrees;               // Requested nonnegative angle in degrees.
+  unsigned rpm;                     // Motor speed in RPM, from 2 through 16.
 };
 
-// Waiting operation parameters
+// Parameters of one timed pause.
 struct WaitingParams {
-  unsigned long duration_ms;
+  unsigned long durationMs; // Duration of the pause in milliseconds.
 };
 
-// Common structure for any operation
-struct Operation {
-  enum OperationCode opCode;
+// Work item stored in the pump operation queue.
+struct PumpOperation {
+  enum OperationCode code; // Selects the active member of params.
+
+  // Parameters for the selected operation.
   union {
-    struct RotationParams rotation;
-    struct WaitingParams waiting;
-    // TODO: MicrostepParams microstep;  // future extension
-  } params;
+    struct RotationParams rotation; // Used when code is ROTATION.
+    struct WaitingParams waiting;   // Used when code is WAITING.
+  } params;                         // Parameters interpreted according to code.
 };
 
 #endif
