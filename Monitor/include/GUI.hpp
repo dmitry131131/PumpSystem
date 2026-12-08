@@ -33,11 +33,13 @@ private:
   // Writes the configuration if the user accepts and resolves the JavaScript
   // request.
   void finishSavingPumpConfiguration(int response);
-  GtkNativeDialog *saveDialog_ = nullptr;
-  std::string saveRequestId_;
+  GtkNativeDialog *saveDialog = nullptr; // Owned dialog for the active export, if any.
+  std::string saveRequestId;             // JavaScript request resolved after the dialog closes.
 #endif
 
-  webview::webview window_{false, nullptr};
-  std::shared_ptr<int> updatesActive_ = std::make_shared<int>(0);
-  PumpMonitor monitor_;
+  webview::webview window{false, nullptr}; // Owns the native window and event loop.
+  // Lifetime token shared by queued callbacks and invalidated before window teardown.
+  std::shared_ptr<int> updatesActive = std::make_shared<int>(0);
+
+  PumpMonitor monitor; // Worker-backed application state exposed to the window.
 };
