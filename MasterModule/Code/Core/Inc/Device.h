@@ -6,10 +6,12 @@
 
 #include "BusConnectionConfig.h"
 
+// Device categories reserved for the master registry.
 enum DeviceType { PUMP, TEMPERATURE_CONTROLLER };
+// Maximum number of queued CAN requests per pump, excluding the in-flight slot.
 enum { PUMP_COMMAND_CAPACITY = 32 };
 
-// A queued command specification. The CAN encoder adds the target, sequence,
+// Stores a pending CAN request. The encoder adds the target, sequence,
 // session information, and CRC when building the frame.
 struct PumpCommand {
   uint8_t type;          // CAN message code, or zero for an empty in-flight slot.
@@ -43,7 +45,7 @@ struct Pump {
   // Recovery and error reporting.
   uint8_t failedCommand; // CAN message code associated with commandError.
   uint8_t commandError;  // CanCommandResult awaiting delivery to Monitor.
-  bool requireClear;     // A clear-queue command must precede normal commands.
+  bool requireClear;     // Requires Monitor to request a queue clear before normal commands.
 };
 
 // Owns the master's registry storage.

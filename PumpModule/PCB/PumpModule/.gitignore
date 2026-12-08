@@ -1,7 +1,7 @@
-# Локальная история KiCad
+# Local KiCad history
 .history/
 
-# Временные файлы и автосохранения
+# Temporary files and autosaves
 *.000
 *.bak
 *.bck

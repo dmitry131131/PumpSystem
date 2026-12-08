@@ -8,8 +8,10 @@
 #include "State.h"
 #include "UART.h"
 
+// Inactivity in milliseconds before the master expires its Monitor session.
 #define MONITOR_TIMEOUT_MS (3U * UART_POLL_INTERVAL_MS)
 
+// HAL tick in milliseconds of the last registration or acknowledged Monitor poll.
 static uint32_t lastMonitorRequestMs;
 
 // Ends an inactive session and discards queued replies while any active TX finishes.

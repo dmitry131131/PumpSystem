@@ -11,11 +11,12 @@
 #include "UART.h"
 #include "UARTRuntime.h"
 
+// Limits and filter settings applied during application startup.
 enum {
-  PUMP_REGISTRY_CAPACITY = 16,
-  FRAME_QUEUE_CAPACITY = 64,
-  PUMP_REPLY_ID_MASK = 0x700U,
-  CAN_FILTER_STD_ID_SHIFT = 5
+  PUMP_REGISTRY_CAPACITY = 16, // Number of pump records the master can hold.
+  FRAME_QUEUE_CAPACITY = 64,   // Number of frames each CAN RX or UART queue can hold.
+  PUMP_REPLY_ID_MASK = 0x700U, // Tests the pump-originated prefix while ignoring the pump address.
+  CAN_FILTER_STD_ID_SHIFT = 5 // Packs the 11-bit standard ID into the bxCAN filter's high half.
 };
 
 // Allocates the pump registry and frame queues before enabling interrupts.
@@ -26,7 +27,6 @@ static void initApplicationQueues(void) {
 
   canRxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(CanRxFrame));
 
-  // Create UART FIFOs
   uartRxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(UartFrame));
   uartTxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(UartFrame));
 
@@ -37,7 +37,7 @@ static void initApplicationQueues(void) {
 
 // Filters for pump-originated CAN frames and enables the CAN receive interrupts.
 static void startCan(void) {
-  // Uplink frames use the pump ID in the low eight bits.
+  // Pump-originated CAN frames use the pump ID in the low eight bits.
   CAN_FilterTypeDef filterConfig;
   filterConfig.FilterBank = BOARD_CAN_FILTER_BANK;
   filterConfig.FilterMode = CAN_FILTERMODE_IDMASK;

@@ -1,52 +1,58 @@
 "use strict";
 
+// Looks up an interface element by its HTML ID.
 const byId = (id) => document.getElementById(id);
+// Formats decimals for display using a comma separator.
 const formatDecimal = (value) => String(value).replace(".", ",");
 
-const connectForm = byId("connectForm");
-const portInput = byId("portNameInput");
-const connectButton = byId("sendPortNameBtn");
-const findMasterButton = byId("findMasterButton");
-const connectionStatus = byId("connectionStatus");
-const connectionError = byId("connectionError");
-const pumpRows = byId("pumpRows");
-const pumpListEmpty = byId("pumpListEmpty");
-const selectedPump = byId("selectedPump");
-const selectedTitle = byId("selectedPumpTitle");
-const selectedStatus = byId("selectedPumpStatus");
-const emptySelection = byId("emptySelection");
-const rotateForm = byId("rotateForm");
-const rotationFields = byId("rotationFields");
-const rotationUnit = byId("rotationUnit");
-const turnsInput = byId("turnsInput");
-const volumeInput = byId("volumeInput");
-const volumeHint = byId("volumeHint");
-const rotateButton = byId("rotateButton");
-const directionSelect = byId("directionSelect");
-const rotationFeedback = byId("rotationFeedback");
-const settingsRows = byId("settingsPumpRows");
-const settingsForm = byId("pumpSettingsForm");
-const settingsFields = byId("pumpSettingsFields");
-const pumpIdInput = byId("pumpIdInput");
-const pumpNameInput = byId("pumpNameInput");
-const pumpVolumeInput = byId("pumpVolumeInput");
-const applySettingsButton = byId("applyPumpSettings");
-const resetSettingsButton = byId("resetPumpSettings");
-const loadConfigurationButton = byId("loadConfigurationButton");
-const saveConfigurationButton = byId("saveConfigurationButton");
-const configurationFile = byId("configurationFile");
-const settingsFeedback = byId("settingsFeedback");
-const openCalibrationButton = byId("openCalibration");
-const calibrationDialog = byId("calibrationDialog");
-const calibrationStartForm = byId("calibrationStartForm");
-const calibrationMeasureForm = byId("calibrationMeasureForm");
-const calibrationTarget = byId("calibrationTarget");
-const calibrationMeasured = byId("calibrationMeasured");
-const startCalibrationButton = byId("startCalibrationTrial");
-const applyCalibrationButton = byId("applyCalibrationTrial");
-const resetCalibrationButton = byId("resetCalibrationTrial");
-const calibrationFeedback = byId("calibrationFeedback");
+const connectForm = byId("connectForm"); // Manual master connection form.
+const portInput = byId("portNameInput"); // Serial port path entered by the operator.
+const connectButton = byId("sendPortNameBtn"); // Starts registration on the selected port.
+const findMasterButton = byId("findMasterButton"); // Starts or cancels an automatic port search.
+const connectionStatus = byId("connectionStatus"); // Shows the master connection phase.
+const connectionError = byId("connectionError"); // Shows the latest connection error.
 
+const pumpRows = byId("pumpRows"); // Pump list in the manual control tab.
+const pumpListEmpty = byId("pumpListEmpty"); // Message shown while the manual pump list is empty.
+const selectedPump = byId("selectedPump"); // Details and controls for the selected pump.
+const selectedTitle = byId("selectedPumpTitle"); // Name and ID of the pump selected for manual control.
+const selectedStatus = byId("selectedPumpStatus"); // Connection and limit status of the selected pump.
+const emptySelection = byId("emptySelection"); // Message shown before a pump is selected for manual control.
+const rotateForm = byId("rotateForm"); // Submits a manual rotation request.
+const rotationFields = byId("rotationFields"); // Disables rotation controls together when dispatch is unavailable.
+const rotationUnit = byId("rotationUnit"); // Chooses motor turns or a volume in microliters.
+const turnsInput = byId("turnsInput"); // Requested number of whole motor turns.
+const volumeInput = byId("volumeInput"); // Requested volume in microliters.
+const volumeHint = byId("volumeHint"); // Shows the current volume per turn or how to set it.
+const rotateButton = byId("rotateButton"); // Submits the requested rotation.
+const directionSelect = byId("directionSelect"); // Chooses the motor direction allowed by the active limits.
+const rotationFeedback = byId("rotationFeedback"); // Reports rotation dispatch status or validation errors.
+
+const settingsRows = byId("settingsPumpRows"); // Pump list in the settings tab.
+const settingsForm = byId("pumpSettingsForm"); // Edits the selected pump settings.
+const settingsFields = byId("pumpSettingsFields"); // Disables settings fields while an action is pending.
+const pumpIdInput = byId("pumpIdInput"); // Address to add to the list of configured pumps.
+const pumpNameInput = byId("pumpNameInput"); // Editable display name for the selected pump.
+const pumpVolumeInput = byId("pumpVolumeInput"); // Editable calibration value in microliters per motor turn.
+const applySettingsButton = byId("applyPumpSettings"); // Applies edits to the selected pump.
+const resetSettingsButton = byId("resetPumpSettings"); // Discards the selected pump settings draft.
+const loadConfigurationButton = byId("loadConfigurationButton"); // Opens the configuration file picker.
+const saveConfigurationButton = byId("saveConfigurationButton"); // Exports persistent pump settings.
+const configurationFile = byId("configurationFile"); // Hidden file input used to import a JSON configuration.
+const settingsFeedback = byId("settingsFeedback"); // Reports the outcome of an operation in the settings tab.
+
+const openCalibrationButton = byId("openCalibration"); // Opens or resumes calibration for the selected pump.
+const calibrationDialog = byId("calibrationDialog"); // Modal dialog for running a trial and applying a measurement.
+const calibrationStartForm = byId("calibrationStartForm"); // Submits the requested trial volume.
+const calibrationMeasureForm = byId("calibrationMeasureForm"); // Submits the observed volume after the trial.
+const calibrationTarget = byId("calibrationTarget"); // Desired trial volume in microliters.
+const calibrationMeasured = byId("calibrationMeasured"); // Actual dispensed volume in microliters.
+const startCalibrationButton = byId("startCalibrationTrial"); // Dispatches the trial rotation.
+const applyCalibrationButton = byId("applyCalibrationTrial"); // Applies the value calculated from the measurement.
+const resetCalibrationButton = byId("resetCalibrationTrial"); // Discards the current calibration trial.
+const calibrationFeedback = byId("calibrationFeedback"); // Shows errors for actions in the calibration dialog.
+
+// Maps status values from the native snapshot to their display labels.
 const statusLabels = {
     offline: "Нет связи",
     online: "На связи",
@@ -54,20 +60,33 @@ const statusLabels = {
     reverseLocked: "Концевик сзади",
 };
 
+// Indexes rendered manual-control rows by pump ID.
 const rows = new Map();
+// Indexes rendered settings rows by pump ID.
 const settingsRowItems = new Map();
+// Keeps unapplied settings by pump ID across selection and refreshes.
 const settingsDrafts = new Map();
+// Latest Monitor snapshot. Undefined until the first native update.
 let state;
+// Pump selected for manual control, or null.
 let selectedId = null;
+// Pump selected in the settings tab, or null.
 let settingsId = null;
+// Kind of native connection action in progress, or null.
 let connectionRequest = null;
+// Tracks the pending JavaScript rotation request to the native bridge.
 let submittingRotation = false;
+// Prevents concurrent settings actions while a native reply is pending.
 let settingsBusy = false;
+// Prevents overlapping requests from the calibration dialog.
 let calibrationBusy = false;
+// Pump targeted by the calibration dialog, or null before it first opens.
 let calibrationPumpId = null;
 
+// Tab buttons in DOM order for keyboard navigation.
 const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
 
+// Selects a tab and updates keyboard focus order and panel visibility.
 function activateTab(tab) {
     for (const item of tabs) {
         const active = item === tab;
@@ -77,6 +96,7 @@ function activateTab(tab) {
     }
 }
 
+// Registers mouse selection and arrow, Home, and End navigation for the tabs.
 tabs.forEach((tab, index) => {
     tab.addEventListener("click", () => activateTab(tab));
     tab.addEventListener("keydown", (event) => {
@@ -94,16 +114,19 @@ tabs.forEach((tab, index) => {
     });
 });
 
+// Displays the connection error and hides the message when it is empty.
 function showConnectionError(message) {
     connectionError.textContent = message;
     connectionError.hidden = !message;
 }
 
+// Updates rotation feedback and applies its error style when needed.
 function showRotationFeedback(message, error = false) {
     rotationFeedback.textContent = message;
     rotationFeedback.classList.toggle("error", error);
 }
 
+// Parses a positive finite decimal with either separator. Returns NaN on invalid input.
 function parsePositiveDecimal(text) {
     const normalized = text.trim().replace(",", ".");
     const value = Number(normalized);
@@ -111,6 +134,7 @@ function parsePositiveDecimal(text) {
     return decimal.test(normalized) && Number.isFinite(value) && value > 0 ? value : NaN;
 }
 
+// Sets connection controls from the current snapshot and any pending native action.
 function updateConnectControls() {
     const connection = state?.connection;
     const searching = connection === "searching";
@@ -123,15 +147,18 @@ function updateConnectControls() {
     findMasterButton.textContent = cancelling ? "Отмена…" : searching ? "Отменить поиск" : "Найти Master";
 }
 
+// Formats a pump ID with its display name when one is set.
 function pumpLabel(pump) {
     return pump.name ? `${pump.name} · №${pump.id}` : `Насос ${pump.id}`;
 }
 
+// Sets the human-readable status and the value used by CSS.
 function renderStatus(element, status) {
     element.textContent = statusLabels[status];
     element.dataset.status = status;
 }
 
+// Updates existing pump rows and inserts newly discovered pumps in ID order.
 function updatePumpRows(pumps, list, items, select) {
     for (const pump of pumps) {
         let row = items.get(pump.id);
@@ -156,12 +183,14 @@ function updatePumpRows(pumps, list, items, select) {
     }
 }
 
+// Selects a pump for manual control and clears the previous feedback.
 function selectManualPump(id) {
     selectedId = id;
     showRotationFeedback("");
     renderSelection();
 }
 
+// Renders the selected pump and applies rotation constraints from its state.
 function renderSelection() {
     const pump = state?.pumps.find((item) => item.id === selectedId);
     selectedPump.hidden = !pump;
@@ -207,6 +236,7 @@ function renderSelection() {
     }
 }
 
+// Applies a native Monitor snapshot to the connection controls and both pump tabs.
 window.renderMonitor = function (snapshot) {
     if (!state) {
         turnsInput.max = snapshot.maxTurns;
@@ -249,21 +279,25 @@ window.renderMonitor = function (snapshot) {
     renderSettings();
 };
 
+// Updates the settings message and applies its error style when needed.
 function showSettingsFeedback(message, error = false) {
     settingsFeedback.textContent = message;
     settingsFeedback.classList.toggle("error", error);
 }
 
+// Selects a pump for settings and clears the previous feedback.
 function selectSettingsPump(id) {
     settingsId = id;
     showSettingsFeedback("");
     renderSettings();
 }
 
+// Converts persisted settings to strings suitable for the edit fields.
 function settingsInputValues(pump) {
     return { name: pump.name, volume: pump.volumePerTurnMicroliters?.toString() ?? "" };
 }
 
+// Returns why a pump cannot start a calibration trial, or an empty string.
 function calibrationUnavailable(pump) {
     if (state.calibration) {
         return `Завершите или сбросьте калибровку насоса №${state.calibration.pumpId}.`;
@@ -286,6 +320,7 @@ function calibrationUnavailable(pump) {
     return "";
 }
 
+// Renders the selected settings, pending edits, and calibration availability.
 function renderSettings() {
     const disabled = !state || settingsBusy;
     for (const control of [pumpIdInput, byId("addPumpButton"), settingsFields,
@@ -326,6 +361,7 @@ function renderSettings() {
     renderCalibration();
 }
 
+// Updates the open dialog with a trial preview, dispatch result, or measurement controls.
 function renderCalibration() {
     if (!calibrationDialog.open) {
         return;
@@ -380,6 +416,7 @@ function renderCalibration() {
     startCalibrationButton.disabled = calibrationBusy || Boolean(unavailable) || !valid;
 }
 
+// Opens the dialog on the selected pump and preserves inputs when resuming a trial.
 openCalibrationButton.addEventListener("click", () => {
     if (openCalibrationButton.disabled) {
         return;
@@ -400,8 +437,10 @@ openCalibrationButton.addEventListener("click", () => {
     }
 });
 
+// Closes the modal while keeping the native trial available.
 byId("closeCalibration").addEventListener("click", () => calibrationDialog.close());
 
+// Recomputes the preview whenever the operator edits either calibration volume.
 for (const input of [calibrationTarget, calibrationMeasured]) {
     input.addEventListener("input", () => {
         calibrationFeedback.textContent = "";
@@ -409,6 +448,7 @@ for (const input of [calibrationTarget, calibrationMeasured]) {
     });
 }
 
+// Runs one native calibration action and reports its result before re-enabling the controls.
 async function runCalibrationAction(action, successMessage) {
     calibrationBusy = true;
     calibrationFeedback.textContent = "";
@@ -429,6 +469,7 @@ async function runCalibrationAction(action, successMessage) {
     }
 }
 
+// Requests a calibration trial when the current form allows submission.
 calibrationStartForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!startCalibrationButton.disabled) {
@@ -437,6 +478,7 @@ calibrationStartForm.addEventListener("submit", (event) => {
     }
 });
 
+// Sends the measured volume and closes the dialog after it is applied.
 calibrationMeasureForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!applyCalibrationButton.disabled) {
@@ -446,12 +488,14 @@ calibrationMeasureForm.addEventListener("submit", (event) => {
     }
 });
 
+// Resets the native trial when dispatch is no longer pending.
 resetCalibrationButton.addEventListener("click", () => {
     if (!resetCalibrationButton.disabled) {
         runCalibrationAction(() => window.resetCalibration(calibrationPumpId), "Замер сброшен.");
     }
 });
 
+// Serializes settings actions and applies the success callback after a successful native reply.
 async function runSettingsAction(action, successMessage, onSuccess) {
     if (!state || settingsBusy) {
         return;
@@ -475,6 +519,7 @@ async function runSettingsAction(action, successMessage, onSuccess) {
     }
 }
 
+// Adds a pump by ID and selects it for editing.
 byId("addPumpForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const id = pumpIdInput.valueAsNumber;
@@ -487,6 +532,7 @@ byId("addPumpForm").addEventListener("submit", async (event) => {
     }
 });
 
+// Stores unsaved settings and removes the draft once the edit matches the saved values.
 settingsForm.addEventListener("input", () => {
     const pump = state.pumps.find((item) => item.id === settingsId);
     const original = settingsInputValues(pump);
@@ -500,12 +546,14 @@ settingsForm.addEventListener("input", () => {
     renderSettings();
 });
 
+// Drops unapplied edits for the selected pump.
 resetSettingsButton.addEventListener("click", () => {
     settingsDrafts.delete(settingsId);
     showSettingsFeedback("");
     renderSettings();
 });
 
+// Validates the volume and sends the selected pump settings to the native bridge.
 settingsForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const id = settingsId;
@@ -526,6 +574,7 @@ settingsForm.addEventListener("submit", (event) => {
         () => settingsDrafts.delete(id));
 });
 
+// Blocks import and export while a pump has unapplied settings.
 function canUseConfigurationFile() {
     if (!settingsDrafts.size) {
         return true;
@@ -535,12 +584,14 @@ function canUseConfigurationFile() {
     return false;
 }
 
+// Opens the JSON picker once pending edits have been resolved.
 loadConfigurationButton.addEventListener("click", () => {
     if (canUseConfigurationFile()) {
         configurationFile.click();
     }
 });
 
+// Reads the selected JSON file and sends its contents to the native importer.
 configurationFile.addEventListener("change", () => {
     const file = configurationFile.files[0];
     configurationFile.value = "";
@@ -549,6 +600,7 @@ configurationFile.addEventListener("change", () => {
     }
 });
 
+// Uses native export or downloads the configuration when it is returned to the page.
 saveConfigurationButton.addEventListener("click", () => {
     if (canUseConfigurationFile()) {
         runSettingsAction(() => window.savePumpConfiguration(), "Конфигурация сохранена.", ({ configuration }) => {
@@ -564,6 +616,7 @@ saveConfigurationButton.addEventListener("click", () => {
     }
 });
 
+// Runs a native connection action and clears the busy state after its reply.
 async function requestConnection(kind, action, failureMessage) {
     connectionRequest = kind;
     updateConnectControls();
@@ -581,6 +634,7 @@ async function requestConnection(kind, action, failureMessage) {
     }
 }
 
+// Requests registration on the port entered by the operator.
 connectForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (!connectButton.disabled) {
@@ -589,6 +643,7 @@ connectForm.addEventListener("submit", (event) => {
     }
 });
 
+// Starts a port search or cancels the active one.
 findMasterButton.addEventListener("click", () => {
     if (findMasterButton.disabled) {
         return;
@@ -600,8 +655,10 @@ findMasterButton.addEventListener("click", () => {
     }
 });
 
+// Updates visible fields and restrictions after a rotation unit change.
 rotationUnit.addEventListener("change", renderSelection);
 
+// Submits a manual rotation and shows failures only if the same pump is still selected.
 rotateForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (rotationFields.disabled || rotateButton.disabled || selectedId === null) {
@@ -637,6 +694,7 @@ rotateForm.addEventListener("submit", async (event) => {
     }
 });
 
+// Loads the initial native snapshot after the interface handlers are ready.
 (async () => {
     try {
         window.renderMonitor(await window.getMonitorState());

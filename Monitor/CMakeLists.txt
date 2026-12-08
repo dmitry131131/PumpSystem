@@ -8,41 +8,40 @@ set(TARGET Monitor)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# HTML file path (URL style)
+# Points the webview at the local Monitor page.
 set(HTML_FILE "file://${CMAKE_CURRENT_SOURCE_DIR}/html/index.html")
 
 add_executable(${TARGET})
-# Enable testing
 
-# Install dependencies
+# Loads CPM to fetch the desktop application dependencies.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPM.cmake) 
 
-# find_package(GTest REQUIRED)    # TODO Fix to CPM code
+# TODO: Add GoogleTest through CPM when enabling the test target.
 
 find_package(Threads)
 
-# Add CLI11 Lib
+# Provides command-line option parsing.
 CPMAddPackage(
     NAME CLI11
     GIT_REPOSITORY "https://github.com/CLIUtils/CLI11"
     VERSION 2.5.0
 )
 
-# Add json lib
+# Provides JSON serialization for pump settings and snapshots.
 CPMAddPackage(
     NAME nlohmann_json
     GIT_REPOSITORY "https://github.com/nlohmann/json.git"
     VERSION 3.12.0
 )
 
-# Add webview Lib
+# Provides the native window and JavaScript bindings.
 CPMAddPackage(
     NAME webview
     GIT_REPOSITORY "https://github.com/webview/webview.git"
     GIT_TAG 0.12.0
 )
 
-# Download and build serial lib
+# Downloads the serial library so it can be built with the Monitor compiler.
 CPMAddPackage(
     NAME serial
     GIT_REPOSITORY "https://github.com/wjwwood/serial.git"
@@ -55,22 +54,17 @@ file(GLOB_RECURSE SERIAL_SOURCES
     "${serial_SOURCE_DIR}/src/*.cc"
 )
 
-# Create lib
 add_library(serial STATIC ${SERIAL_SOURCES})
 target_include_directories(serial PUBLIC
     "${serial_SOURCE_DIR}/include"
 )
 
-# TODO check dependencies for webview
-# libgtk-4-dev libwebkitgtk-6.0-dev
+# TODO: Check GTK and WebKitGTK development dependencies during configuration.
 
-# Link Libraries
 target_link_libraries(${TARGET} PRIVATE CLI11::CLI11 serial webview::core nlohmann_json::nlohmann_json Threads::Threads)
 
-# Include directory
 target_include_directories(${TARGET} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/../Include)
 
-# Compile options
 target_compile_options(${TARGET} PUBLIC
     -Wall 
     -Wextra 
@@ -82,8 +76,7 @@ target_compile_definitions(${TARGET} PRIVATE
     HTML_FILE="${HTML_FILE}"
 )
 
-# TODO 
-# Link options 
+# Links filesystem support and enables AddressSanitizer for debug builds.
 target_link_options(${TARGET} PRIVATE -lstdc++fs 
     $<$<CONFIG:DEBUG>: -fsanitize=address>
 )

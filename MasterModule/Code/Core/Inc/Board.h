@@ -1,12 +1,6 @@
-/**
- ******************************************************************************
- * @file    Board.h
- * @brief   Initializes the MasterModule board clock, GPIO, CAN, and UART.
- *
- * The board module owns the peripheral handles (hcan and huart1).
- * BoardConfig.h supplies all configuration values.
- ******************************************************************************
- */
+// Initializes the MasterModule board clock, GPIO, CAN, and UART.
+// The board module owns the peripheral handles (hcan and huart1).
+// BoardConfig.h supplies all configuration values.
 
 #ifndef BOARD_H
 #define BOARD_H
@@ -17,20 +11,15 @@ extern "C" {
 
 #include "stm32f1xx_hal.h"
 
-/* Peripheral handles defined in Board.c */
+// CAN1 HAL handle shared by the main loop and CAN interrupt handlers.
 extern CAN_HandleTypeDef hcan;
+// USART1 HAL handle shared by the main loop and Monitor UART interrupts.
 extern UART_HandleTypeDef huart1;
 
-/**
- * @brief  Performs full board initialization.
- *         Initializes HAL, clocks, GPIO, CAN, and UART.
- *         main() calls this once before initializing the application.
- */
+// Initializes HAL, clocks, GPIO, CAN, and UART once at application startup.
 void initBoard(void);
 
-/**
- * @brief  Halts on error by disabling interrupts and waiting indefinitely.
- */
+// Disables interrupts and halts indefinitely after an unrecoverable error.
 void haltOnBoardError(void);
 
 #ifdef __cplusplus

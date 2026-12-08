@@ -3,7 +3,7 @@
 #include <assert.h>
 #include <stdlib.h>
 
-// Allocate and zero the fixed-capacity registry.
+// Allocates and zeroes the fixed-capacity registry.
 int initPumpList(struct PumpList *list, unsigned capacity) {
   assert(list);
 
@@ -17,7 +17,7 @@ int initPumpList(struct PumpList *list, unsigned capacity) {
   return 0;
 }
 
-// Release the entries and mark the registry empty.
+// Releases the entries and marks the registry empty.
 int freePumpList(struct PumpList *list) {
   assert(list);
 
@@ -27,7 +27,7 @@ int freePumpList(struct PumpList *list) {
   return 0;
 }
 
-// Scan the populated slots for a pump with the requested address.
+// Scans the populated slots for a pump with the requested address.
 struct Pump *findPump(struct PumpList *list, unsigned pumpId) {
   assert(list);
 
@@ -39,7 +39,7 @@ struct Pump *findPump(struct PumpList *list, unsigned pumpId) {
   return NULL;
 }
 
-// Copy the pump into the next available slot.
+// Copies the pump into the next available slot.
 int addPump(struct PumpList *list, struct Pump pump) {
   assert(list);
 

@@ -5,13 +5,20 @@
 #include "Config.hpp"
 
 namespace {
+// Converts RPM into a step period measured in microseconds.
 constexpr unsigned long MICROSECONDS_PER_MINUTE = 60000000L;
+// Converts an angle in degrees to a fraction of a motor revolution.
 constexpr unsigned DEGREES_PER_TURN = 360;
+// Requested high time in microseconds for each STEP pulse.
 constexpr unsigned STEP_PULSE_US = 10;
+// Minimum high time in microseconds enforced by the pulse generator.
 constexpr unsigned MIN_STEP_PULSE_US = 2;
 
+// Bit used to represent the MS1 pin in a microstep selection.
 constexpr unsigned MS1_MASK = 1U << 0;
+// Bit used to represent the MS2 pin in a microstep selection.
 constexpr unsigned MS2_MASK = 1U << 1;
+// Bit used to represent the MS3 pin in a microstep selection.
 constexpr unsigned MS3_MASK = 1U << 2;
 
 // Emits one motor step while respecting the driver's minimum pulse width.

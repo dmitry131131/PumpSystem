@@ -5,37 +5,38 @@
 
 #include "BusConnectionConfig.h"
 
+// CAN addressing, payload offsets, and wire sizes shared by master and pump.
 enum {
-  CAN_PUMP_REPLY_BASE = 0x100,
-  CAN_MIN_PAYLOAD_LENGTH = 3, // Type, sequence, CRC.
-  CAN_MAX_PAYLOAD_LENGTH = 8,
+  CAN_PUMP_REPLY_BASE = 0x100, // Added to the pump address for pump-originated frames.
+  CAN_MIN_PAYLOAD_LENGTH = 3,  // Minimum envelope size for type, sequence, and CRC.
+  CAN_MAX_PAYLOAD_LENGTH = 8,  // Maximum data length in a Classical CAN frame.
 
-  CAN_TYPE_OFFSET = 0,
-  CAN_SEQUENCE_OFFSET = 1,
-  CAN_PARAMETERS_OFFSET = 2,
-  CAN_REQUEST_SESSION_OFFSET = 2,
-  CAN_REPLY_VALUE_OFFSET = 2,
-  CAN_REPLY_SESSION_OFFSET = 3,
-  CAN_ROTATION_FLAGS_OFFSET = 6,
-  CAN_ROTATION_DIRECTION_MASK = 1,
-  CAN_ROTATION_RPM_SHIFT = 1,
+  CAN_TYPE_OFFSET = 0,                // Type byte in every payload.
+  CAN_SEQUENCE_OFFSET = 1,            // Sequence byte in every payload.
+  CAN_PARAMETERS_OFFSET = 2,          // Start of the rotation angle or wait duration.
+  CAN_REQUEST_SESSION_OFFSET = 2,     // Start of the session token in a 7-byte request.
+  CAN_REPLY_VALUE_OFFSET = 2,         // Reply value interpreted according to its type.
+  CAN_REPLY_SESSION_OFFSET = 3,       // Start of the session token in an 8-byte reply.
+  CAN_ROTATION_FLAGS_OFFSET = 6,      // Packed direction and RPM in a rotation payload.
+  CAN_ROTATION_DIRECTION_MASK = 1,    // Direction bit in the flags byte.
+  CAN_ROTATION_RPM_SHIFT = 1,         // Shift used to pack RPM above the direction bit.
 
-  CAN_REQUEST_LENGTH = 7, // Type, sequence, session LE32, CRC.
-  CAN_REPLY_LENGTH = 8,   // Type, sequence, value, session LE32, CRC.
-  CAN_ROTATE_LENGTH = 8,  // Type, sequence, float LE32, direction | RPM << 1, CRC.
-  CAN_WAIT_LENGTH = 7,    // Type, sequence, duration LE32, CRC.
-  CAN_CRC_LENGTH = 1,
-  CAN_U32_LENGTH = 4
+  CAN_REQUEST_LENGTH = 7, // Type, sequence, little-endian session token, and CRC.
+  CAN_REPLY_LENGTH = 8,   // Type, sequence, value, little-endian session token, and CRC.
+  CAN_ROTATE_LENGTH = 8,  // Type, sequence, little-endian float angle, flags, and CRC.
+  CAN_WAIT_LENGTH = 7,    // Type, sequence, little-endian duration in milliseconds, and CRC.
+  CAN_CRC_LENGTH = 1,     // Size of the trailing CRC-8 in bytes.
+  CAN_U32_LENGTH = 4      // Size of a 32-bit wire integer in bytes.
 };
 
-// Result returned in a negative CAN acknowledgment or reported to Monitor.
+// Result of applying or delivering an addressed CAN request.
 enum CanCommandResult {
-  CAN_ACCEPTED = 0,
-  CAN_INVALID_COMMAND = 1,
-  CAN_BUFFER_FULL = 2,
-  CAN_BUFFER_EMPTY = 3,
-  CAN_COMMAND_TIMEOUT = 4,
-  CAN_SESSION_LOST = 5
+  CAN_ACCEPTED = 0,        // Pump applied the request and replies with ACK.
+  CAN_INVALID_COMMAND = 1, // Pump rejected the type or parameters.
+  CAN_BUFFER_FULL = 2,     // Master command queue or pump operation queue is full.
+  CAN_BUFFER_EMPTY = 3,    // Pump received a start request with no queued operations.
+  CAN_COMMAND_TIMEOUT = 4, // Master received no ACK or NACK within the retry limit.
+  CAN_SESSION_LOST = 5     // Master has no usable session for the target pump.
 };
 
 // Writes a 32-bit integer to four bytes in little-endian wire order.
@@ -89,7 +90,7 @@ static inline bool isCanFrameValid(uint16_t id, uint8_t dlc, const uint8_t *data
          data[dlc - CAN_CRC_LENGTH] == canFrameCrc(id, dlc, data, implicitSession);
 }
 
-// Returns the payload length of a ROTATE or QUEUE_WAIT frame.
+// Returns the payload length for a validated ROTATE or QUEUE_WAIT type.
 static inline uint8_t canOperationLength(uint8_t type) {
   return type == ROTATE ? CAN_ROTATE_LENGTH : CAN_WAIT_LENGTH;
 }

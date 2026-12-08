@@ -7,6 +7,7 @@
 #include "CLI/CLI.hpp"
 #include "GUI.hpp"
 
+// Parses the serial options and starts the Monitor window.
 int main(int argc, char **argv) try {
   CLI::App app{"Pump system monitor"};
   argv = app.ensure_utf8(argv);

@@ -1,11 +1,5 @@
-/**
- ******************************************************************************
- * @file    State.h
- * @brief   Global application state for MasterModule.
- *
- * Interrupt callbacks and the main loop share the peripheral queues.
- ******************************************************************************
- */
+// Global application state for MasterModule.
+// Interrupt callbacks and the main loop share the peripheral queues.
 
 #ifndef STATE_H
 #define STATE_H
@@ -20,37 +14,38 @@ extern "C" {
 #include "FIFO.h"
 #include "UART.h"
 
-/* ------------------------------- CAN ------------------------------------- */
+// CAN
 
-/* Most recent CAN error (see HAL_CAN_ErrorCallback) */
+// Latest CAN error flags captured in the HAL error callback.
 extern uint32_t canError;
 
-/* Status of the most recent HAL operation, retained for debugging */
+// Status of the latest tracked HAL call, retained for diagnostics.
 extern HAL_StatusTypeDef halError;
 
-/* Queue of received CAN frames */
+// CAN frames queued by the RX interrupt for the main loop.
 extern fifo_t canRxQueue;
 
-/* ------------------------------- UART ------------------------------------ */
+// UART
 
-/* Buffer for the in-progress interrupt-driven UART transmission. */
+// UART frame kept alive until the interrupt-driven transmission completes.
 extern UartFrame uartTxFrame;
 
-// Complete UART frames produced by the receive interrupt.
+// Complete UART frames queued by the RX interrupt for the main loop.
 extern fifo_t uartRxQueue;
-// UART frames waiting for transmission to Monitor.
+// UART frames waiting to be sent to Monitor by the main loop.
 extern fifo_t uartTxQueue;
 
-/* ----------------------------- Application ------------------------------- */
+// Application
 
-/* Set to 1 when Monitor has registered the master over UART. */
+// Nonzero while the Monitor UART session is registered.
 extern int registeredByMonitor;
 
-/* Registry of connected pumps */
+// Registry of known pumps, including pumps currently marked offline.
 extern struct PumpList pumps;
 
-/* Flags set by interrupt handlers to request work from the main loop */
+// Flag set by the bus signal interrupt. The current main loop polls UART directly.
 extern int needUartActions;
+// Reserved CAN work flag. The current main loop polls its CAN queue directly.
 extern int needCanAction;
 
 #ifdef __cplusplus

@@ -2,18 +2,25 @@
 #include "BusConnection.h"
 #include "State.h"
 
+// Timing and retry limits for CAN transmission and per-pump sessions.
 enum {
-  ATTENDANCE_PERIOD_MS = 1000,
-  FRAME_TX_TIMEOUT_MS = 50,
-  COMMAND_ACK_TIMEOUT_MS = 200,
-  COMMAND_MAX_ATTEMPTS = 3
+  ATTENDANCE_PERIOD_MS = 1000,   // Interval between presence checks for a pump.
+  FRAME_TX_TIMEOUT_MS = 50,     // Maximum time a frame may occupy the transmit mailbox.
+  COMMAND_ACK_TIMEOUT_MS = 200, // Time to wait for an ACK or NACK before retrying.
+  COMMAND_MAX_ATTEMPTS = 3      // Maximum transmissions of one command, including the first.
 };
 
+// HAL mailbox bit mask for the active CAN transmission, or zero when idle.
 static uint32_t txMailbox;
+// HAL tick in milliseconds when the active frame was submitted.
 static uint32_t txStartedMs;
+// Payload type of the active frame, used to preserve a stop already in progress.
 static uint8_t txType;
+// Requests cancellation of a pending transmission so a stop can take priority.
 static bool abortTx;
+// Registry index at which the round-robin transmit scan resumes.
 static size_t nextPumpIndex;
+// Pending registration decline. A zero DLC marks the slot empty.
 static CanTxFrame registrationDecline;
 
 // Marks a state change for the next notification to Monitor.

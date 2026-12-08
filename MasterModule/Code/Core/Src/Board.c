@@ -1,47 +1,39 @@
-/**
- ******************************************************************************
- * @file    Board.c
- * @brief   MasterModule board initialization.
- *
- * BoardConfig.h supplies all configuration values.
- ******************************************************************************
- */
+// MasterModule board initialization.
+// BoardConfig.h supplies all configuration values.
 
 #include "Board.h"
 #include "BoardConfig.h"
 
-/* ============================ Peripheral handles ========================= */
+// Peripheral handles
 
+// CAN1 handle initialized before the application starts CAN traffic.
 CAN_HandleTypeDef hcan;
+// USART1 handle initialized before reception from Monitor starts.
 UART_HandleTypeDef huart1;
 
-/* ============================ Private prototypes ========================= */
+// Private prototypes
 
-// Configure the external oscillator, PLL, and bus clocks.
+// Configures the external oscillator, PLL, and bus clocks.
 static void initBoardClock(void);
-// Configure the indicator LED and the bus signal input.
+// Configures the indicator LED and the bus signal input.
 static void initBoardGpio(void);
-// Configure CAN1 bus timing and behavior.
+// Configures CAN1 bus timing and behavior.
 static void initBoardCan(void);
-// Configure USART1 for the Monitor connection.
+// Configures USART1 for the Monitor connection.
 static void initBoardUart(void);
 
-/* =============================== HAL MSP hooks =========================== */
+// HAL MSP hooks
 
-/**
- * @brief  Enables AFIO and PWR clocks and releases debug pins according to the SWJ setting.
- */
+// Enables AFIO and PWR clocks and releases debug pins according to the SWJ setting.
 void HAL_MspInit(void) {
   __HAL_RCC_AFIO_CLK_ENABLE();
   __HAL_RCC_PWR_CLK_ENABLE();
 
-  /* SWJ_CFG readback is undefined, so always write the configured mode. */
+  // SWJ_CFG readback is undefined, so always write the configured mode.
   MODIFY_REG(AFIO->MAPR, AFIO_MAPR_SWJ_CFG, BOARD_SWJ_CONFIG);
 }
 
-/**
- * @brief  Configures the CAN1 clock, pins PB8/PB9, remapping, and NVIC priorities.
- */
+// Configures the CAN1 clock, pins PB8/PB9, remapping, and NVIC priorities.
 void HAL_CAN_MspInit(CAN_HandleTypeDef *can) {
   GPIO_InitTypeDef gpioConfig = {0};
 
@@ -52,10 +44,7 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef *can) {
   __HAL_RCC_CAN1_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
 
-  /** CAN GPIO Configuration
-   * PB8 ------> CAN_RX
-   * PB9 ------> CAN_TX
-   */
+  // CAN1 RX uses PB8 and CAN1 TX uses PB9 on this board.
   gpioConfig.Pin = BOARD_CAN_RX_PIN;
   gpioConfig.Mode = GPIO_MODE_INPUT;
   gpioConfig.Pull = GPIO_NOPULL;
@@ -66,8 +55,8 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef *can) {
   gpioConfig.Speed = BOARD_GPIO_SPEED_FAST;
   HAL_GPIO_Init(BOARD_CAN_TX_PORT, &gpioConfig);
 
-  /* Remap bxCAN from the default PA11/PA12 pins to PB8/PB9. */
-  /* This HAL version's remap macro affects SWJ_CFG, so set both fields explicitly. */
+  // Remap bxCAN from the default PA11/PA12 pins to PB8/PB9.
+  // This HAL version's remap macro affects SWJ_CFG, so set both fields explicitly.
   MODIFY_REG(AFIO->MAPR, AFIO_MAPR_CAN_REMAP | AFIO_MAPR_SWJ_CFG,
              AFIO_MAPR_CAN_REMAP_REMAP2 | BOARD_SWJ_CONFIG);
 
@@ -77,9 +66,7 @@ void HAL_CAN_MspInit(CAN_HandleTypeDef *can) {
   HAL_NVIC_EnableIRQ(CAN1_SCE_IRQn);
 }
 
-/**
- * @brief  Deinitializes the CAN1 MSP.
- */
+// Disables the CAN1 clock, GPIO pins, and interrupt lines.
 void HAL_CAN_MspDeInit(CAN_HandleTypeDef *can) {
   if (can->Instance != CAN1) {
     return;
@@ -92,9 +79,7 @@ void HAL_CAN_MspDeInit(CAN_HandleTypeDef *can) {
   HAL_NVIC_DisableIRQ(CAN1_SCE_IRQn);
 }
 
-/**
- * @brief  Configures the USART1 clock, pins PA9/PA10, and NVIC priority.
- */
+// Configures the USART1 clock, pins PA9/PA10, and NVIC priority.
 void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
   GPIO_InitTypeDef gpioConfig = {0};
 
@@ -106,10 +91,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
   __HAL_RCC_USART1_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
-  /** USART1 GPIO Configuration
-   * PA9 ------> USART1_TX
-   * PA10 ------> USART1_RX
-   */
+  // USART1 uses its default PA9 TX and PA10 RX pins.
   gpioConfig.Pin = BOARD_UART_TX_PIN;
   gpioConfig.Mode = GPIO_MODE_AF_PP;
   gpioConfig.Speed = BOARD_GPIO_SPEED_FAST;
@@ -124,9 +106,7 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart) {
   HAL_NVIC_EnableIRQ(USART1_IRQn);
 }
 
-/**
- * @brief  Deinitializes the USART1 MSP.
- */
+// Disables the USART1 clock, GPIO pins, and interrupt line.
 void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
   if (huart->Instance != USART1) {
     return;
@@ -138,9 +118,9 @@ void HAL_UART_MspDeInit(UART_HandleTypeDef *huart) {
   HAL_NVIC_DisableIRQ(USART1_IRQn);
 }
 
-/* ================================ Initialization ========================= */
+// Initialization
 
-// Initialize HAL and board peripherals in dependency order.
+// Initializes HAL and board peripherals in dependency order.
 void initBoard(void) {
   HAL_Init();
   initBoardClock();
@@ -149,17 +129,15 @@ void initBoard(void) {
   initBoardUart();
 }
 
-/**
- * @brief  Uses an 8 MHz HSE and PLL x9 for a 72 MHz SYSCLK.
- *         HCLK is 36 MHz (AHB /2), and PCLK1 and PCLK2 are both 36 MHz.
- */
+// Uses an 8 MHz HSE and PLL x9 for a 72 MHz SYSCLK.
+// HCLK is 36 MHz (AHB /2), and PCLK1 and PCLK2 are both 36 MHz.
 static void initBoardClock(void) {
   RCC_OscInitTypeDef oscillatorConfig = {0};
   RCC_ClkInitTypeDef clockConfig = {0};
 
-  /* Use the external crystal (HSE) as the PLL source.
-     HSI is already enabled after reset. Omitting it from OscillatorType
-     leaves it untouched by HAL, as in the original code. */
+  // Use the external crystal (HSE) as the PLL source.
+  // HSI is already enabled after reset. Omitting it from OscillatorType
+  // leaves it untouched by HAL, as in the original code.
   oscillatorConfig.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   oscillatorConfig.HSEState = RCC_HSE_ON;
   oscillatorConfig.HSEPredivValue = RCC_HSE_PREDIV_DIV1;
@@ -171,7 +149,7 @@ static void initBoardClock(void) {
     haltOnBoardError();
   }
 
-  /* Bus clocks use the PLL for SYSCLK with AHB /2, APB1 /1, and APB2 /1. */
+  // Bus clocks use the PLL for SYSCLK with AHB /2, APB1 /1, and APB2 /1.
   clockConfig.ClockType =
       RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
   clockConfig.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
@@ -184,21 +162,18 @@ static void initBoardClock(void) {
   }
 }
 
-/**
- * @brief  Configures the PC13 LED and the PB11 EXTI input for the bus signal.
- *
- * The CAN (PB8/PB9) and UART (PA9/PA10) MSP hooks configure their own pins
- * when the peripherals are initialized.
- */
+// Configures the PC13 LED and the PB11 EXTI input for the bus signal.
+// The CAN (PB8/PB9) and UART (PA9/PA10) MSP hooks configure their own pins
+// when the peripherals are initialized.
 static void initBoardGpio(void) {
   GPIO_InitTypeDef gpioConfig = {0};
 
-  /* Enable the GPIO ports used by the fixed MasterModule PCB layout. */
+  // Enable the GPIO ports used by the fixed MasterModule PCB layout.
   __HAL_RCC_GPIOC_CLK_ENABLE();
   __HAL_RCC_GPIOB_CLK_ENABLE();
   __HAL_RCC_GPIOA_CLK_ENABLE();
 
-  /* Configure the LED as an output with a low initial level. */
+  // Configure the LED as an output with a low initial level.
   HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN, GPIO_PIN_RESET);
 
   gpioConfig.Pin = BOARD_LED_PIN;
@@ -207,7 +182,7 @@ static void initBoardGpio(void) {
   gpioConfig.Speed = BOARD_GPIO_SPEED_LOW;
   HAL_GPIO_Init(BOARD_LED_PORT, &gpioConfig);
 
-  /* Configure the bus signal input with EXTI on both edges and a pull-down. */
+  // Configure the bus signal input with EXTI on both edges and a pull-down.
   gpioConfig.Pin = BOARD_WAKEUP_PIN;
   gpioConfig.Mode = BOARD_WAKEUP_EXTI_MODE;
   gpioConfig.Pull = BOARD_WAKEUP_PULL;
@@ -217,9 +192,7 @@ static void initBoardGpio(void) {
   HAL_NVIC_EnableIRQ(BOARD_WAKEUP_EXTI_IRQ);
 }
 
-/**
- * @brief  Initializes CAN1 at 50 kbit/s using the timing in BoardConfig.h.
- */
+// Initializes CAN1 at 50 kbit/s using the timing in BoardConfig.h.
 static void initBoardCan(void) {
   hcan.Instance = CAN1;
   hcan.Init.Prescaler = BOARD_CAN_PRESC;
@@ -238,9 +211,7 @@ static void initBoardCan(void) {
   }
 }
 
-/**
- * @brief  Initializes USART1 at 115200 baud in 8N1 mode using BoardConfig.h.
- */
+// Initializes USART1 at 115200 baud in 8N1 mode using BoardConfig.h.
 static void initBoardUart(void) {
   huart1.Instance = USART1;
   huart1.Init.BaudRate = BOARD_UART_BAUD;
@@ -255,7 +226,7 @@ static void initBoardUart(void) {
   }
 }
 
-// Disable interrupts and halt after an unrecoverable board error.
+// Disables interrupts and halts after an unrecoverable board error.
 void haltOnBoardError(void) {
   __disable_irq();
   while (1) {
@@ -263,11 +234,7 @@ void haltOnBoardError(void) {
 }
 
 #ifdef USE_FULL_ASSERT
-/**
- * @brief  Handles failed assertions for invalid parameters.
- * @param  file Source file name
- * @param  line Source line number
- */
+// Provides the HAL assertion hook for a caller-supplied source file and line.
 void assert_failed(uint8_t *file, uint32_t line) {
   (void)file;
   (void)line;

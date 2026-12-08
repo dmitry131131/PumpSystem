@@ -11,11 +11,17 @@
 namespace {
 using namespace std::chrono_literals;
 
+// Maximum time to wait for a master registration reply on one port.
 constexpr auto REGISTRATION_TIMEOUT = 3s;
+// Time between UART presence checks in an active master session.
 constexpr auto MASTER_POLL_INTERVAL = std::chrono::milliseconds{UART_POLL_INTERVAL_MS};
+// Unanswered polls allowed at a poll deadline before treating the session as lost.
 constexpr unsigned MAX_TOLERATED_MASTER_MISSES = 2;
+// Motor speed used for manual rotations and calibration trials.
 constexpr std::uint8_t MANUAL_RPM = 6;
+// Converts motor turns to the angle in a UART rotation payload.
 constexpr int DEGREES_PER_TURN = 360;
+// Feedback shown when a change would interfere with an active trial.
 constexpr auto CALIBRATION_IN_PROGRESS = "Сначала завершите или сбросьте калибровку этого насоса.";
 
 // Checks that an ID is in the range supported by Monitor.

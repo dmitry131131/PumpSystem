@@ -4,23 +4,25 @@
 #include "IntCallbacks.h"
 #include "State.h"
 
-// A complete 11-byte frame at 115200 baud takes about 1 ms on the wire.
+// Idle gap in milliseconds used to regain alignment after a partial frame or error.
 static const uint32_t UART_RX_GAP_MS = 25U;
+// Scratch storage for the UART frame assembled by the receive callback.
 static UartFrame uartRxMessage;
+// Single-byte destination retained for the HAL interrupt-driven read.
 static uint8_t uartRxByte;
+// Number of bytes collected in the current UART frame.
 static size_t uartRxSize;
+// HAL tick in milliseconds of the last received byte or UART error.
 static uint32_t uartRxLastTick;
+// Suppresses input after a UART error until the next inter-byte gap.
 static bool uartRxDropUntilGap;
 
-// Arm a one-byte receive into the storage shared with the HAL callback.
+// Arms a one-byte receive into the storage shared with the HAL callback.
 HAL_StatusTypeDef startMonitorUartRx(UART_HandleTypeDef *huart) {
   return HAL_UART_Receive_IT(huart, &uartRxByte, 1U);
 }
 
-/**
- * @brief  Handles a new frame in CAN FIFO0.
- *         Accepts replies whose CAN IDs identify the sending pump.
- */
+// Queues one FIFO0 data frame after checking that its standard ID identifies a pump.
 void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can) {
   CanRxFrame frame = {};
 
@@ -36,19 +38,14 @@ void HAL_CAN_RxFifo0MsgPendingCallback(CAN_HandleTypeDef *can) {
     return;
   }
 
-  // A dropped response is recovered by the command timeout or next poll.
+  // The next retry or poll can recover a reply dropped when the queue is full.
   fifo_add(canRxQueue, &frame);
 }
 
-/**
- * @brief  Handles CAN bus errors, including error-passive and bus-off states.
- */
+// Captures the CAN1 HAL error flags for diagnostics.
 void HAL_CAN_ErrorCallback(CAN_HandleTypeDef *can) { canError = HAL_CAN_GetError(&hcan); }
 
-/**
- * @brief  Handles the EXTI event for the bus signal on PB11.
- *         Toggles the LED and requests processing of the UART queue.
- */
+// Toggles the LED and records a UART work flag when PB11 signals an event.
 void HAL_GPIO_EXTI_Callback(uint16_t gpioPin) {
   HAL_GPIO_TogglePin(BOARD_LED_PORT, BOARD_LED_PIN);
 
@@ -59,9 +56,7 @@ void HAL_GPIO_EXTI_Callback(uint16_t gpioPin) {
   needUartActions = 1;
 }
 
-/**
- * @brief  Accumulate UART bytes into a frame and discard incomplete bursts after a gap.
- */
+// Accumulates UART bytes into a frame and resets partial data after an idle gap.
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
   // HAL can call this before its error callback. Leave recovery to that callback.
   if (huart != &huart1 || HAL_UART_GetError(huart) != HAL_UART_ERROR_NONE) {
@@ -86,7 +81,7 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart) {
   startMonitorUartRx(huart);
 }
 
-// Clear the STM32 UART error and wait for the next gap before collecting a frame.
+// Clears the STM32 UART error and waits for the next gap before collecting a frame.
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
   if (huart != &huart1) {
     return;
@@ -100,8 +95,5 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart) {
   startMonitorUartRx(huart);
 }
 
-/**
- * @brief  Handles completion of a UART transmission.
- *         The main loop starts the next frame when the HAL reports ready.
- */
+// Leaves the next transmission to the main loop, which polls the HAL state.
 void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart) { (void)huart; }

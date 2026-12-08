@@ -1,6 +1,6 @@
 #include "OperationBuffer.hpp"
 
-// Copy the operation into the write slot and advance the tail.
+// Copies the operation into the write slot and advances the tail.
 bool OperationBuffer::push(const PumpOperation &operation) {
   if (isFull()) {
     return false;
@@ -13,7 +13,7 @@ bool OperationBuffer::push(const PumpOperation &operation) {
   return true;
 }
 
-// Expose the read slot while leaving its index and count unchanged.
+// Exposes the read slot while leaving its index and count unchanged.
 PumpOperation *OperationBuffer::peek() {
   if (isEmpty()) {
     return nullptr;
@@ -22,7 +22,7 @@ PumpOperation *OperationBuffer::peek() {
   return &operations[head];
 }
 
-// Advance the read index without touching the write index.
+// Advances the read index without touching the write index.
 void OperationBuffer::pop() {
   if (isEmpty()) {
     return;
@@ -32,7 +32,7 @@ void OperationBuffer::pop() {
   count--;
 }
 
-// Reset both indices and mark the buffer empty.
+// Resets both indices and marks the buffer empty.
 void OperationBuffer::clear() {
   head = 0;
   tail = 0;

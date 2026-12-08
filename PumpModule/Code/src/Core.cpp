@@ -15,35 +15,59 @@ namespace {
 // Whether the pump should take the next operation from its queue.
 enum class ExecutionState { WAIT_FOR_COMMAND, EXECUTE };
 
+// Microsteps per full motor step selected at startup.
 constexpr unsigned INITIAL_MICROSTEP_MULTIPLIER = 16;
+// Settling time in milliseconds before the first limit switch sample.
 constexpr unsigned long HARDWARE_STARTUP_MS = 2000;
+// Time in milliseconds to let the limit switch contacts settle after an interrupt.
 constexpr unsigned long LIMIT_SWITCH_DEBOUNCE_MS = 50;
+// First step count that cannot fit in the AVR 16-bit unsigned counter.
 constexpr float MAX_STEP_COUNT_EXCLUSIVE = 65536.0f;
+// Half of the 8-bit sequence space, used to identify a stop ahead of the expected sequence.
 constexpr uint8_t SEQUENCE_HALF_RANGE = 128;
 
 // CAN connection and per-session command history.
+// MCP2515 driver instance for the pump CAN interface.
 MCP2515 canController(CS_PIN);
+// True once the MCP2515 is configured and accepting addressed frames.
 bool controllerReady;
+// True once the master has accepted the current CAN session.
 bool registeredWithMaster;
+// EEPROM counter that supplies the high 16 bits of the first session token after boot.
 uint16_t EEMEM bootCounter;
+// Current CAN session token, advanced on loss of master attendance.
 uint32_t session;
+// Millis tick when the most recent registration request was queued.
 unsigned long lastRegistrationMs;
+// Millis tick of registration acceptance or the last valid master presence check.
 unsigned long lastAttendanceMs;
+// Next expected command sequence for the current CAN session.
 uint8_t nextSeq;
+// Most recently applied command frame, cached for duplicate detection. Zero DLC marks it empty.
 can_frame lastCommand;
+// Result for the cached command, replayed when its ACK or NACK was lost.
 CanCommandResult lastResult;
 
 // Limit switches and pending state notification.
+// Latest debounced limit state reported by the pump.
 PumpState pumpState = PUMP_ENABLE;
+// Set by the limit interrupt and cleared by the main loop before debouncing.
 volatile bool limitSwitchChanged = false;
+// True while a limit notification still needs a slot in the CAN TX queue.
 bool limitNotificationPending = false;
+// Payload type for the pending limit transition.
 CanMessageType limitNotification;
 
 // Operation execution and the non-blocking wait timer.
+// Controls whether the main loop dispatches queued pump operations.
 ExecutionState executionState = ExecutionState::WAIT_FOR_COMMAND;
+// FIFO of pump operations waiting to execute.
 OperationBuffer operations;
+// True after timing the current wait operation has started.
 bool waitingActive = false;
+// Millis tick when the current wait operation started.
 unsigned long waitStartedMs = 0;
+// Duration in milliseconds of the current wait operation.
 unsigned long waitDurationMs = 0;
 
 // Stops the driver immediately and leaves debouncing to the main loop.

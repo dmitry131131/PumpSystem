@@ -1,98 +1,64 @@
-/**
- ******************************************************************************
- * @file    IRQ.c
- * @brief   Обработчики прерываний и исключительных ситуаций Cortex-M3.
- *
- * Векторная таблица — в startup_stm32f103xb.s. Имена функций обязаны
- * совпадать с именами векторов.
- ******************************************************************************
- */
+// Cortex-M3 interrupt and exception handlers.
+// The vector table is in startup_stm32f103xb.s. Handler names must match
+// the names in the vector table.
 
 #include "Board.h"
 #include "BoardConfig.h"
 
-/* ====================== Исключения процессора ============================ */
+// Processor exceptions
 
-void NMI_Handler(void)
-{
+// Halts on a non-maskable interrupt.
+void NMI_Handler(void) {
   while (1) {
   }
 }
 
-void HardFault_Handler(void)
-{
+// Halts on a processor fault.
+void HardFault_Handler(void) {
   while (1) {
   }
 }
 
-void MemManage_Handler(void)
-{
+// Halts on a memory management fault.
+void MemManage_Handler(void) {
   while (1) {
   }
 }
 
-void BusFault_Handler(void)
-{
+// Halts on a processor bus fault.
+void BusFault_Handler(void) {
   while (1) {
   }
 }
 
-void UsageFault_Handler(void)
-{
+// Halts on an invalid processor operation.
+void UsageFault_Handler(void) {
   while (1) {
   }
 }
 
-void SVC_Handler(void)
-{
-}
+// Provides the vector entry for unused supervisor calls.
+void SVC_Handler(void) {}
 
-void DebugMon_Handler(void)
-{
-}
+// Provides the vector entry for unused debug monitor exceptions.
+void DebugMon_Handler(void) {}
 
-void PendSV_Handler(void)
-{
-}
+// Provides the vector entry for unused deferred exceptions.
+void PendSV_Handler(void) {}
 
-/**
- * @brief  SysTick: отсчёт миллисекунд HAL.
- */
-void SysTick_Handler(void)
-{
-  HAL_IncTick();
-}
+// Advances the HAL millisecond tick.
+void SysTick_Handler(void) { HAL_IncTick(); }
 
-/* ====================== Периферийные прерывания =========================== */
+// Peripheral interrupts
 
-/**
- * @brief  USB low priority / CAN RX0.
- */
-void USB_LP_CAN1_RX0_IRQHandler(void)
-{
-  HAL_CAN_IRQHandler(&hcan);
-}
+// Dispatches CAN1 FIFO0 reception through the shared USB low-priority vector.
+void USB_LP_CAN1_RX0_IRQHandler(void) { HAL_CAN_IRQHandler(&hcan); }
 
-/**
- * @brief  CAN status/change/error.
- */
-void CAN1_SCE_IRQHandler(void)
-{
-  HAL_CAN_IRQHandler(&hcan);
-}
+// Dispatches CAN1 status changes and error interrupts to the HAL.
+void CAN1_SCE_IRQHandler(void) { HAL_CAN_IRQHandler(&hcan); }
 
-/**
- * @brief  USART1 global interrupt.
- */
-void USART1_IRQHandler(void)
-{
-  HAL_UART_IRQHandler(&huart1);
-}
+// Dispatches USART1 RX, TX, and error events to the HAL.
+void USART1_IRQHandler(void) { HAL_UART_IRQHandler(&huart1); }
 
-/**
- * @brief  EXTI lines 15:10 (PB11 — сигнал с шины).
- */
-void EXTI15_10_IRQHandler(void)
-{
-  HAL_GPIO_EXTI_IRQHandler(BOARD_WAKEUP_PIN);
-}
+// Handles EXTI lines 15 through 10, including the bus signal on PB11.
+void EXTI15_10_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(BOARD_WAKEUP_PIN); }

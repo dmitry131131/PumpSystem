@@ -11,6 +11,7 @@
 #include <stdexcept>
 
 namespace {
+// Serial read and write timeout in milliseconds for the transport.
 constexpr std::uint32_t SERIAL_TIMEOUT_MS = 25;
 
 static_assert(sizeof(UartFrame) == UART_FRAME_LENGTH);
