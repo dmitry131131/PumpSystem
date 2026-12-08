@@ -17,13 +17,13 @@ const unsigned GREEN_INDICATOR_PIN = 17; // A3, master registered.
 const unsigned RED_INDICATOR_PIN = 14;   // A0, rotation in progress.
 
 // Active-low motor limits.
-const unsigned FORWARD_SWITCH_PIN = 16; // A2, forward limit.
-const unsigned REVERSE_SWITCH_PIN = 15; // A1, reverse limit.
+const unsigned FORWARD_SWITCH_PIN = 15; // A1 input treated by the firmware as the forward limit.
+const unsigned REVERSE_SWITCH_PIN = 16; // A2 input treated by the firmware as the reverse limit.
 
 // MCP2515 hardware connection.
 const unsigned CS_PIN = 10; // SPI chip select.
 const unsigned INT_PIN = 2; // Active-low receive interrupt.
 
-const uint8_t PUMP_CAN_ID = 105;                         // Address of this pump.
+const uint8_t PUMP_CAN_ID = 110;                         // Address of this pump.
 const unsigned long REGISTRATION_RETRY_MS = 500;         // Delay between registration attempts.
 const unsigned long MASTER_ATTENDANCE_TIMEOUT_MS = 4000; // Time without a master presence check.
