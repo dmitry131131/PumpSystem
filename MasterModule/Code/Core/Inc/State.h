@@ -1,12 +1,5 @@
-/**
- ******************************************************************************
- * @file    State.h
- * @brief   Глобальное состояние приложения MasterModule.
- *
- * Раньше эти переменные были определены в main.c и разъезжались по файлам
- * через локальные extern-объявления. Теперь все объявления собраны здесь.
- ******************************************************************************
- */
+// Global application state for MasterModule.
+// Interrupt callbacks and the main loop share the peripheral queues.
 
 #ifndef STATE_H
 #define STATE_H
@@ -21,42 +14,39 @@ extern "C" {
 #include "FIFO.h"
 #include "UART.h"
 
-/* ------------------------------- CAN ------------------------------------- */
+// CAN
 
-/* Mailbox, в который кладутся исходящие CAN-сообщения */
-extern uint32_t TxMailbox;
+// Latest CAN error flags captured in the HAL error callback.
+extern uint32_t canError;
 
-/* Последняя ошибка CAN (см. HAL_CAN_ErrorCallback) */
-extern uint32_t CAN_Error;
+// Status of the latest tracked HAL call, retained for diagnostics.
+extern HAL_StatusTypeDef halError;
 
-/* Статус последней операции HAL (сохраняется для отладки) */
-extern HAL_StatusTypeDef HAL_Error;
+// CAN frames queued by the RX interrupt for the main loop.
+extern fifo_t canRxQueue;
 
-/* Очередь принятых CAN-сообщений */
-extern fifo_t CANRxFIFO;
-extern fifo_t CANTxFIFO;
+// UART
 
-/* ------------------------------- UART ------------------------------------ */
+// UART frame kept alive until the interrupt-driven transmission completes.
+extern UartFrame uartTxFrame;
 
-/* Буфер приёма/передачи прерываниями. Заполняется в колбэках,
-   читается/отправляется из main-цикла. */
-extern UART_Message UARTRxTmpMessage;
-extern UART_Message UARTTxTmpMessage;
+// Complete UART frames queued by the RX interrupt for the main loop.
+extern fifo_t uartRxQueue;
+// UART frames waiting to be sent to Monitor by the main loop.
+extern fifo_t uartTxQueue;
 
-extern fifo_t UARTRxFIFO;
-extern fifo_t UARTTxFIFO;
+// Application
 
-/* ----------------------------- Приложение -------------------------------- */
+// Nonzero while the Monitor UART session is registered.
+extern int registeredByMonitor;
 
-/* 1 — мастер зарегистрирован монитором (по UART) */
-extern int RegisteredByMonitor;
+// Registry of known pumps, including pumps currently marked offline.
+extern struct PumpList pumps;
 
-/* Реестр подключённых насосов */
-extern struct PumpList Pumps;
-
-/* Флаги «что нужно сделать», выставляются из прерываний */
-extern int NeedToUartActions;
-extern int NeedToCANAction;
+// Flag set by the bus signal interrupt. The current main loop polls UART directly.
+extern int needUartActions;
+// Reserved CAN work flag. The current main loop polls its CAN queue directly.
+extern int needCanAction;
 
 #ifdef __cplusplus
 }

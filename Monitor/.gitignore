@@ -1,1 +1,4 @@
 build/
+monitor.log
+.clangd
+*.json

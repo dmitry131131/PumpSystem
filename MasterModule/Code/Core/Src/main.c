@@ -1,14 +1,3 @@
-/**
- ******************************************************************************
- * @file    main.c
- * @brief   Точка входа MasterModule.
- *
- * Здесь только прикладная логика: создание очередей, запуск CAN и главный
- * цикл. Инициализация аппаратуры — Board_Init(), колбэки — IntCallbacks.c,
- * обработчики прерываний — IRQ.c.
- ******************************************************************************
- */
-
 #include "Board.h"
 #include "BoardConfig.h"
 
@@ -17,76 +6,79 @@
 #include "CANRuntime.h"
 #include "Device.h"
 #include "FIFO.h"
+#include "IntCallbacks.h"
 #include "State.h"
 #include "UART.h"
 #include "UARTRuntime.h"
 
-/**
- * @brief  Application entry point.
- * @retval int
- */
-int main(void)
-{
-  /* Инициализация платы: HAL + тактирование + GPIO + CAN + UART */
-  Board_Init();
+// Limits and filter settings applied during application startup.
+enum {
+  PUMP_REGISTRY_CAPACITY = 16, // Number of pump records the master can hold.
+  FRAME_QUEUE_CAPACITY = 64,   // Number of frames each CAN RX or UART queue can hold.
+  PUMP_REPLY_ID_MASK = 0x700U, // Tests the pump-originated prefix while ignoring the pump address.
+  CAN_FILTER_STD_ID_SHIFT = 5 // Packs the 11-bit standard ID into the bxCAN filter's high half.
+};
 
-  /* ---------------------- Прикладная инициализация ----------------------- */
-
-  PumpListInit(&Pumps, 16);
-
-  CANRxFIFO = fifo_create(64, sizeof(CANRxMessage));
-  CANTxFIFO = fifo_create(64, sizeof(CANTxMessage));
-
-  // Create UART FIFOs
-  UARTRxFIFO = fifo_create(64, sizeof(UART_Message));
-  UARTTxFIFO = fifo_create(64, sizeof(UART_Message));
-
-  if (!CANRxFIFO || !CANTxFIFO || !UARTRxFIFO || !UARTTxFIFO) {
-    Error_Handler();
+// Allocates the pump registry and frame queues before enabling interrupts.
+static void initApplicationQueues(void) {
+  if (initPumpList(&pumps, PUMP_REGISTRY_CAPACITY) != 0) {
+    haltOnBoardError();
   }
 
-  /* Приём всех сообщений; отбор по MY_ID делается в колбэке. */
-  CAN_FilterTypeDef sFilterConfig;
-  sFilterConfig.FilterBank = BOARD_CAN_FILTER_BANK;
-  sFilterConfig.FilterMode = CAN_FILTERMODE_IDMASK;
-  sFilterConfig.FilterScale = CAN_FILTERSCALE_32BIT;
-  sFilterConfig.FilterIdLow = 0;
-  sFilterConfig.FilterIdHigh = 0;
-  sFilterConfig.FilterMaskIdLow = 0;
-  sFilterConfig.FilterMaskIdHigh = 0;
-  sFilterConfig.FilterFIFOAssignment = CAN_RX_FIFO0;
-  sFilterConfig.FilterActivation = ENABLE;
+  canRxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(CanRxFrame));
 
-  if (HAL_CAN_ConfigFilter(&hcan, &sFilterConfig) != HAL_OK) {
-    Error_Handler();
+  uartRxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(UartFrame));
+  uartTxQueue = fifo_create(FRAME_QUEUE_CAPACITY, sizeof(UartFrame));
+
+  if (!canRxQueue || !uartRxQueue || !uartTxQueue) {
+    haltOnBoardError();
+  }
+}
+
+// Filters for pump-originated CAN frames and enables the CAN receive interrupts.
+static void startCan(void) {
+  // Pump-originated CAN frames use the pump ID in the low eight bits.
+  CAN_FilterTypeDef filterConfig;
+  filterConfig.FilterBank = BOARD_CAN_FILTER_BANK;
+  filterConfig.FilterMode = CAN_FILTERMODE_IDMASK;
+  filterConfig.FilterScale = CAN_FILTERSCALE_32BIT;
+  filterConfig.FilterIdLow = 0;
+  filterConfig.FilterIdHigh = CAN_PUMP_REPLY_BASE << CAN_FILTER_STD_ID_SHIFT;
+  filterConfig.FilterMaskIdLow = CAN_ID_EXT | CAN_RTR_REMOTE;
+  filterConfig.FilterMaskIdHigh = PUMP_REPLY_ID_MASK << CAN_FILTER_STD_ID_SHIFT;
+  filterConfig.FilterFIFOAssignment = CAN_RX_FIFO0;
+  filterConfig.FilterActivation = ENABLE;
+
+  if (HAL_CAN_ConfigFilter(&hcan, &filterConfig) != HAL_OK) {
+    haltOnBoardError();
   }
 
-  HAL_Error = HAL_CAN_Start(&hcan);
-  HAL_Error = HAL_CAN_ActivateNotification(&hcan,
-      CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_ERROR | CAN_IT_BUSOFF | CAN_IT_LAST_ERROR_CODE);
+  halError = HAL_CAN_Start(&hcan);
+  halError = HAL_CAN_ActivateNotification(&hcan, CAN_IT_RX_FIFO0_MSG_PENDING | CAN_IT_ERROR |
+                                                     CAN_IT_BUSOFF | CAN_IT_LAST_ERROR_CODE);
+}
 
-  /* ------------------------------------------------------------------------ */
-
+// Brings up the board and services Monitor and pump traffic continuously.
+int main(void) {
+  initBoard();
+  initApplicationQueues();
+  startCan();
   HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN, GPIO_PIN_SET);
 
-  // Start receiving UART messages
-  HAL_UART_Receive_IT(&huart1, (uint8_t *)&UARTRxTmpMessage, sizeof(UART_Message));
-
-  while (1) {
-    // Indicated Registration
-    if (RegisteredByMonitor) {
-      HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN, GPIO_PIN_RESET);
-    }
-
-    // UART runtime
-    UARTRuntime(&huart1, CANTxFIFO, UARTRxFIFO, UARTTxFIFO);
-
-    // TODO Handle CAN error and CAN bus-off situations
-    // CAN runtime
-    CANRuntime(CANRxFIFO, CANTxFIFO);
-    CANTxRuntime(&hcan, CANTxFIFO);
-    CANAttendanceRuntime(CANTxFIFO);
+  if (startMonitorUartRx(&huart1) != HAL_OK) {
+    haltOnBoardError();
   }
 
-  PumpListFree(&Pumps);
+  while (1) {
+    serviceUart(&huart1, uartRxQueue, uartTxQueue);
+
+    // The registration LED is active low.
+    HAL_GPIO_WritePin(BOARD_LED_PORT, BOARD_LED_PIN,
+                      registeredByMonitor ? GPIO_PIN_RESET : GPIO_PIN_SET);
+
+    // TODO: Handle CAN errors and bus-off recovery here.
+    serviceCan(&hcan, canRxQueue);
+  }
+
+  freePumpList(&pumps);
 }

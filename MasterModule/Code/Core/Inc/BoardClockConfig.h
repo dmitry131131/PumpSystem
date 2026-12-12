@@ -1,7 +1,7 @@
 #ifndef BOARD_CLOCK_CONFIG_H
 #define BOARD_CLOCK_CONFIG_H
 
-/* Общий источник частоты кварца для Board, HAL и CMSIS. Без зависимостей от HAL. */
+// Defines the crystal frequency for Board, HAL, and CMSIS without HAL dependencies.
 #define BOARD_HSE_HZ 8000000U
 
 #ifndef HSE_VALUE

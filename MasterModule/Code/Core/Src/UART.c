@@ -1,66 +1,28 @@
 #include "UART.h"
 
-#define CREATE_SINGLE_SIZE_MESSAGE(UART_MESSAGE_NAME, DEVICE_ID) \
-    UART_Message UART_MESSAGE_NAME = {.message_type = UART_DATA, \
-                        .device_id = DEVICE_ID,                  \
-                        .size = 1,                               \
-                        .data = {}};          
+#include <string.h>
 
-UART_Message CreateUARTDeviceOnlineMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_DEVICE_ONLINE;
+_Static_assert(sizeof(UartFrame) == UART_FRAME_LENGTH, "Unexpected UART frame layout");
 
-    return Msg;
+// Zeroes unused payload bytes and initializes the outbound data frame.
+UartFrame createUartDataFrame(uint8_t deviceId, UartDataType type) {
+  return (UartFrame){
+      .messageType = UART_DATA,
+      .deviceId = deviceId,
+      .size = 1,
+      .data = {[UART_TYPE_OFFSET] = type},
+  };
 }
 
-UART_Message CreateUARTDeviceOfflineMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_DEVICE_OFFLINE;
-
-    return Msg;
+// Decodes the legacy fields without requiring aligned source bytes.
+UartFrame decodeLegacyUartHeader(uint8_t data[sizeof(UartFrame)]) {
+  enum { LEGACY_TYPE_OFFSET = 0, LEGACY_DEVICE_OFFSET = 3 };
+  UartFrame frame = {0};
+  UartFrameType type;
+  uint32_t deviceId;
+  memcpy(&type, &data[LEGACY_TYPE_OFFSET], sizeof(type));
+  memcpy(&deviceId, &data[LEGACY_DEVICE_OFFSET], sizeof(deviceId));
+  frame.messageType = type;
+  frame.deviceId = deviceId;
+  return frame;
 }
-
-UART_Message CreateUARTForwardLockReachedMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_FORWARD_LOCK_REACHED;
-    
-    return Msg;
-}
-
-UART_Message CreateUARTForwardLockReleasedMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_FORWARD_LOCK_RELEASED;
-    
-    return Msg;
-}
-
-UART_Message CreateUARTReverseLockReachedMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_REVERSE_LOCK_REACHED;
-    
-    return Msg;
-}
-
-UART_Message CreateUARTReverseLockReleasedMessage(uint8_t DeviceId) {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, DeviceId);
-    Msg.data[0] = UART_REVERSE_LOCK_RELEASED;
-    
-    return Msg;
-}
-
-UART_Message CreateUARTMasterResponseMessage() {
-    CREATE_SINGLE_SIZE_MESSAGE(Msg, 0);
-    Msg.data[0] = UART_MASTER_RESPONSE;
-
-    return Msg;
-}
-
-UART_Message GetUARTMessageFromBareData(uint8_t Data[sizeof(UART_Message)]) {
-    UART_Message Msg = {};
-    
-    Msg.message_type = *((UART_Message_Type*) &Data[0]);
-    Msg.device_id = *((uint32_t*) &Data[3]);
-
-    return Msg;
-}
-#undef CREATE_SINGLE_SIZE_MESSAGE

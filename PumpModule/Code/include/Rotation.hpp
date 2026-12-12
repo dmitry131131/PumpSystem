@@ -1,10 +1,13 @@
-// Motor rotation control
-
 #pragma once
 
 #include "BusConnectionConfig.h"
 
-unsigned get_microsteping_coeff();
-void set_microsteping_coeff(unsigned coeff);
+// Returns the multiplier selected by the driver's microstep pins.
+unsigned microstepMultiplier();
 
-void rotate(RotationDirection direction, double degree, unsigned RPM, bool (*serviceCAN)() = nullptr);
+// Configures the driver's microstep pins for a supported multiplier.
+void setMicrostepMultiplier(unsigned multiplier);
+
+// Rotates by the given angle and speed and stops early if the callback returns false.
+void rotate(RotationDirection direction, double angleDegrees, unsigned rpm,
+            bool (*serviceCan)() = nullptr);

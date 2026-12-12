@@ -1,31 +1,23 @@
 #pragma once
 
 #include "stm32f1xx_hal.h"
-#include "BusConnectionConfig.h"
+#include "CANProtocol.h"
 
+// Standard CAN data frame received from the HAL.
 typedef struct {
-  CAN_RxHeaderTypeDef Header;
-  uint8_t RxData[8];
-} CANRxMessage;
+  CAN_RxHeaderTypeDef header;           // Identifier, DLC, and receive metadata.
+  uint8_t data[CAN_MAX_PAYLOAD_LENGTH]; // Storage for the received payload.
+} CanRxFrame;
 
-typedef struct CANTxMessage {
-  CAN_TxHeaderTypeDef Header;
-  uint8_t TxData[8];
-} CANTxMessage;
+// Standard CAN data frame ready to pass to the HAL.
+typedef struct {
+  CAN_TxHeaderTypeDef header;           // Identifier, DLC, and transmit flags.
+  uint8_t data[CAN_MAX_PAYLOAD_LENGTH]; // Payload bytes in wire order.
+} CanTxFrame;
 
-CAN_TxHeaderTypeDef CreateRegistrationResponseHeader(uint32_t DeviceId);
-void CreateRegistrationResponseData(uint8_t *TxData);
-void CreateRegistrationDeclineData(uint8_t *TxData);
+// Builds a 7-byte frame carrying an explicit session token.
+CanTxFrame createSessionFrame(uint16_t id, uint8_t type, uint8_t seq, uint32_t session);
 
-CAN_TxHeaderTypeDef CreateStartCommandHeader();
-CAN_TxHeaderTypeDef CreateStopCommandHeader();
-
-CAN_TxHeaderTypeDef CreateStartExecutionHeader(uint32_t DeviceId);
-void CreateStartExecutionData(uint8_t *TxData);
-
-CAN_TxHeaderTypeDef CreateRotationOperationHeader(uint32_t DeviceId);
-void CreateRotationOperationData(uint8_t *TxData, enum RotationDirection direction, float degree, uint8_t RPM);
-
-CAN_TxHeaderTypeDef CreateClearDataBufferHeader(uint32_t DeviceId);
-void CreateClearDataBufferData(uint8_t *TxData);
-
+// Builds an 8-byte rotation or 7-byte wait frame with the session bound into the CRC.
+CanTxFrame createOperationFrame(uint16_t id, uint8_t type, uint8_t seq, const uint8_t *parameters,
+                                uint32_t session);

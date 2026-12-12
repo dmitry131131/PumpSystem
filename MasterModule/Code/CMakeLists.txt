@@ -7,13 +7,13 @@ set(TARGET MasterModule)
 set(FIFO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../Common/FIFO")
 
 # ---------------------------------------------------------------- sources --
-# Прикладной код и служебные файлы. Новые файлы в Core/Src подхватываются
-# автоматически.
+# Application code and support files. New files in Core/Src are picked up
+# automatically.
 file(GLOB APP_SOURCES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/*.c
 )
 
-# Явный список: обновление пакета HAL не должно молча менять состав прошивки.
+# List HAL sources explicitly so package updates cannot silently change what is built.
 set(HAL_SOURCES
     stm32f1xx_hal.c
     stm32f1xx_hal_can.c
@@ -31,7 +31,7 @@ set(HAL_SOURCES
 )
 list(TRANSFORM HAL_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/Drivers/STM32F1xx_HAL_Driver/Src/")
 
-# Векторная таблица
+# Provides the reset entry point and the interrupt vector table.
 set(ASM_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/startup_stm32f103xb.s)
 
 # ------------------------------------------------------------------ target --
@@ -80,10 +80,10 @@ target_compile_options(${TARGET} PRIVATE
     -Wall
     -fdata-sections
     -ffunction-sections
-    # CMake даёт компилятору абсолютные пути; без этого __FILE__ в assert()
-    # попадал бы в прошивку в полном виде. Делает пути относительными
-    # (и заодно сборка воспроизводима). Слэш в конце обязателен, иначе
-    # останется ведущий '/'.
+    # CMake passes absolute paths to the compiler. This option makes __FILE__
+    # in assert() relative so the firmware does not embed absolute paths and
+    # the build is reproducible. The trailing slash removes the leading slash
+    # from the rewritten path.
     -ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=
     $<$<CONFIG:Debug>:-Og -g -gdwarf-2>
     $<$<CONFIG:Release>:-Os>
@@ -92,7 +92,7 @@ target_compile_options(${TARGET} PRIVATE
 # ------------------------------------------------------------------ linking --
 set(LINKER_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/STM32F103XX_FLASH.ld)
 
-# Флаги линковки: CMake помещает их ДО объектных файлов.
+# CMake places linker flags before the object files.
 target_link_options(${TARGET} PRIVATE
     -mcpu=cortex-m3
     -mthumb
@@ -102,9 +102,9 @@ target_link_options(${TARGET} PRIVATE
     -Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/${TARGET}.map,--cref
 )
 
-# Библиотеки: target_link_libraries попадает ПОСЛЕ объектных файлов,
-# иначе -lnosys конфликтует с _exit/_close/_sbrk из Core/Src/syscalls.c.
-# Порядок важен: c -> m -> nosys.
+# target_link_libraries places libraries after the object files to avoid
+# conflicts between -lnosys and _exit/_close/_sbrk in Core/Src/syscalls.c.
+# Keep the library order: c -> m -> nosys.
 target_link_libraries(${TARGET} PRIVATE c m nosys)
 
 set_target_properties(${TARGET} PROPERTIES
@@ -112,13 +112,13 @@ set_target_properties(${TARGET} PROPERTIES
     SUFFIX ".elf"
     C_STANDARD 11
     C_STANDARD_REQUIRED YES
-    # FIFO использует арифметику void*: пока оставляем расширения GNU C.
+    # Keep GNU C extensions enabled because FIFO uses void pointer arithmetic.
     C_EXTENSIONS YES
     LINK_DEPENDS "${LINKER_SCRIPT}"
 )
 
 # ------------------------------------------------------------- post-processing --
-# HEX и BIN из ELF
+# Generate HEX and BIN files from the ELF file.
 set(FLASH_BIN "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}.bin")
 set(FLASH_HEX "${CMAKE_CURRENT_BINARY_DIR}/${TARGET}.hex")
 add_custom_command(TARGET ${TARGET} POST_BUILD
@@ -131,7 +131,7 @@ add_custom_command(TARGET ${TARGET} POST_BUILD
 )
 
 # -------------------------------------------------------------------- flash --
-# st-flash из stlink-утилит
+# Uses st-flash from the stlink utilities.
 set(FLASH_ADDRESS 0x08000000)
 
 add_custom_target(flash

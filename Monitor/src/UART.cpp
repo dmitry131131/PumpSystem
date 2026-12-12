@@ -1,234 +1,239 @@
 #include "UART.hpp"
-#include "Pump.hpp"
 
-UART_Message::UART_Message(const std::vector<uint8_t> &dataVector) : UART_Message() {
-    if (dataVector.size() < MESSAGE_SIZE) return;
+#include "CANProtocol.h"
 
-    message_type_ = static_cast<MessageType>(dataVector[0]);
-    device_id_ = dataVector[1];
-    data_size_ = dataVector[2];
-    data_type_ = static_cast<DataType>(dataVector[3]);
-    data_.insert(data_.begin(), std::next(dataVector.cbegin(), 4), dataVector.cend());
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <format>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace {
+// Serial read and write timeout in milliseconds for the transport.
+constexpr std::uint32_t SERIAL_TIMEOUT_MS = 25;
+
+static_assert(sizeof(UartFrame) == UART_FRAME_LENGTH);
+static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559);
+
+// Formats the current UTC time for transport log entries.
+std::string logTimestamp() {
+  const auto now = std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
+  return std::format("{:%FT%T}Z", now);
 }
 
-std::vector<uint8_t> UART_Message::to_vector() const {
-    std::vector<uint8_t> vector;
+// Names the UART rotation payload when its shape is recognized.
+std::string_view operationName(const UartFrame &frame) {
+  return frame.size == UART_ROTATION_LENGTH && frame.data[UART_OPERATION_OFFSET] == ROTATION
+             ? "ROTATION"
+             : "PUMP_OPERATION";
+}
 
-    vector.push_back(static_cast<uint8_t>(message_type_)); // TODO create message type a uint8_t type
-    vector.push_back(static_cast<uint8_t>(device_id_));
-    vector.push_back(static_cast<uint8_t>(data_size_));
-    vector.push_back(static_cast<uint8_t>(data_type_));
-    vector.insert(vector.end(), data_.cbegin(), data_.cend());
+// Names the general command carried by a validated UART payload.
+std::string_view generalCommandName(std::uint8_t type) {
+  switch (type) {
+  case UART_GENERAL_START:
+    return "GENERAL_START";
+  case UART_GENERAL_STOP:
+    return "GENERAL_STOP";
+  default:
+    return "UNKNOWN_COMMAND";
+  }
+}
 
-    while (vector.size() != MESSAGE_SIZE) {
-        vector.push_back(0);
+// Names the payload type for the transport log.
+std::string_view messageName(const UartFrame &message) {
+  if (message.size < 1 || message.size > sizeof(message.data)) {
+    return "INVALID_SIZE";
+  }
+
+  if (message.messageType == UART_GENERAL_COMMAND) {
+    return generalCommandName(message.data[UART_TYPE_OFFSET]);
+  }
+  if (message.messageType != UART_DATA) {
+    return "UNKNOWN_MESSAGE_TYPE";
+  }
+  switch (message.data[UART_TYPE_OFFSET]) {
+  case UART_MASTER_REGISTRATION:
+    return "MASTER_REGISTRATION";
+  case UART_MASTER_RESPONSE:
+    return "MASTER_RESPONSE";
+  case UART_REQUEST:
+    return "UART_REQUEST";
+  case UART_RESPONSE:
+    return "UART_RESPONSE";
+  case UART_DEVICE_ONLINE:
+    return "DEVICE_ONLINE";
+  case UART_DEVICE_OFFLINE:
+    return "DEVICE_OFFLINE";
+  case UART_FORWARD_LOCK_REACHED:
+    return "FORWARD_LOCK_REACHED";
+  case UART_FORWARD_LOCK_RELEASED:
+    return "FORWARD_LOCK_RELEASED";
+  case UART_REVERSE_LOCK_REACHED:
+    return "REVERSE_LOCK_REACHED";
+  case UART_REVERSE_LOCK_RELEASED:
+    return "REVERSE_LOCK_RELEASED";
+  case UART_CLEAR_DATA_BUFFER:
+    return "CLEAR_DATA_BUFFER";
+  case UART_START_EXECUTION:
+    return "START_EXECUTION";
+  case UART_CAN_COMMAND_ERROR:
+    return "CAN_COMMAND_ERROR";
+  case UART_PUMP_OPERATION:
+    return operationName(message);
+  default:
+    return "UNKNOWN_DATA";
+  }
+}
+} // namespace
+
+// Initializes a one-byte data payload and zeroes its padding.
+UartFrame uartDataMessage(std::uint8_t deviceId, UartDataType type) {
+  return {UART_DATA, deviceId, 1, {static_cast<std::uint8_t>(type)}};
+}
+
+// Builds the addressed operation payload with the angle in little-endian order.
+UartFrame uartRotationMessage(std::uint8_t deviceId, RotationDirection direction, float degrees,
+                              std::uint8_t rpm) {
+  UartFrame frame = uartDataMessage(deviceId, UART_PUMP_OPERATION);
+  frame.size = UART_ROTATION_LENGTH;
+  frame.data[UART_OPERATION_OFFSET] = ROTATION;
+  frame.data[UART_ROTATION_DIRECTION_OFFSET] = static_cast<std::uint8_t>(direction);
+  writeWireU32(&frame.data[UART_ROTATION_ANGLE_OFFSET], std::bit_cast<std::uint32_t>(degrees));
+  frame.data[UART_ROTATION_RPM_OFFSET] = rpm;
+  return frame;
+}
+
+// Filters supported port names, then sorts and deduplicates the list.
+std::vector<std::string> SerialTransport::listMasterCandidatePorts() {
+  std::vector<std::string> ports;
+  for (const auto &info : serial::list_ports()) {
+#if defined(__linux__)
+    if (!info.port.starts_with("/dev/ttyUSB") && !info.port.starts_with("/dev/ttyACM")) {
+      continue;
     }
-
-    return vector;
+#endif
+    ports.push_back(info.port);
+  }
+  std::ranges::sort(ports);
+  const auto duplicates = std::ranges::unique(ports);
+  ports.erase(duplicates.begin(), duplicates.end());
+  return ports;
 }
 
-UART_Message UART_Message_Builder::create_master_registration_message() {
-    return UART_Message{UART_Message::MessageType::UART_DATA,               // Message type
-                        0,                                                  // Device ID    
-                        1,                                                  // Data size
-                        UART_Message::DataType::UART_MASTER_REGISTRATION,   // Data type
-                        {}};                                                // Data
+// Lazily opens the append-only transport log.
+void SerialTransport::openLog() {
+  if (log.is_open()) {
+    return;
+  }
+  log.open("monitor.log", std::ios::app);
+  if (!log.is_open()) {
+    throw std::runtime_error("Не удалось открыть monitor.log");
+  }
 }
 
-UART_Message UART_Message_Builder::create_rotation_operation_message(unsigned DeviceId, const RotationInstruction &rotationInstruction) {
-    union {
-        float f;
-        uint8_t bytes[4];
-    } converter;
+// Applies the serial timeout and starts with a clean receive buffer.
+void SerialTransport::open(const std::string &portName, std::uint32_t baudRate) {
+  openLog();
+  port.setPort(portName);
+  port.setBaudrate(baudRate);
+  auto timeout = serial::Timeout::simpleTimeout(SERIAL_TIMEOUT_MS);
+  port.setTimeout(timeout);
+  port.open();
+  port.flushInput();
+}
 
-    converter.f = rotationInstruction.degree_;
-    std::vector<uint8_t> data;
-    data.push_back(0); // TODO Opcode
-    data.push_back(static_cast<uint8_t>(rotationInstruction.direction_));
-    for (auto B : converter.bytes) {
-        data.push_back(B);
+// Resets the port, log, and partial-frame state after each session.
+void SerialTransport::close() noexcept {
+  try {
+    if (port.isOpen()) {
+      port.close();
     }
-    data.push_back(static_cast<uint8_t>(rotationInstruction.rpm_));
-
-    return UART_Message{UART_Message::MessageType::UART_DATA,               // Message type
-                        static_cast<uint8_t>(DeviceId),                     // Device ID    
-                        8,                                                  // Data size
-                        UART_Message::DataType::UART_DATA_PACKAGE,          // Data type
-                        data};                                              // Data
+  } catch (const std::exception &error) {
+    std::cerr << "UART close: " << error.what() << '\n';
+  }
+  if (log.is_open()) {
+    log.close();
+  }
+  received = 0;
 }
 
-UART_Message UART_Message_Builder::create_clear_data_buffer_message(unsigned DeviceId) {
-    return UART_Message{UART_Message::MessageType::UART_DATA,           // Message type
-                    static_cast<uint8_t>(DeviceId),                     // Device ID    
-                    1,                                                  // Data size
-                    UART_Message::DataType::UART_CLEAR_DATA_BUFFER,     // Data type
-                    {}};                                                // Data
+// Writes the fixed wire layout and logs any partial transmission.
+void SerialTransport::send(const UartFrame &message) {
+  const auto bytes = std::bit_cast<decltype(incoming)>(message);
+  const auto written = port.write(bytes.data(), bytes.size());
+  if (written != bytes.size()) {
+    logFrame("TX_PARTIAL", message, std::span{bytes}.first(written));
+    throw std::runtime_error("UART-кадр отправлен не полностью");
+  }
+  logFrame("TX", message, bytes);
 }
 
-UART_Message UART_Message_Builder::create_start_command_message() {
-    return UART_Message{UART_Message::MessageType::UART_COMMAND,        // Message type
-                    0,                                                  // Device ID    
-                    1,                                                  // Data size
-                    UART_Message::DataType::UART_COMMAND_START,         // Data type
-                    {}};                                                // Data
+// Accumulates bytes into one frame and checks its category and payload size.
+std::optional<UartFrame> SerialTransport::receive() {
+  received += port.read(incoming.data() + received, incoming.size() - received);
+  if (received != incoming.size()) {
+    return std::nullopt;
+  }
+  received = 0;
+  const auto message = std::bit_cast<UartFrame>(incoming);
+  logFrame("RX", message, incoming);
+  if ((message.messageType != UART_DATA && message.messageType != UART_GENERAL_COMMAND) ||
+      message.size < 1 || message.size > sizeof(message.data)) {
+    throw std::runtime_error("Некорректный UART-кадр. Подключитесь к Master заново.");
+  }
+  return message;
 }
 
-
-AsyncSerial::AsyncSerial(const std::string& port_name, uint32_t baudrate) 
-            : running_(false) {
-
-    port_.setPort(port_name);   // open UART port
-    port_.setBaudrate(baudrate);
-    port_.setTimeout(port_timeout_);
+// Records a registration probe event under SEARCH.
+void SerialTransport::logSearchEvent(std::string_view status, std::string_view port,
+                                     std::string_view detail) {
+  logEvent("SEARCH", status, port, detail);
 }
 
-
-void AsyncSerial::setPortName(const std::string &portName) {
-    std::lock_guard<std::mutex> lock(port_mutex_); 
-
-    port_.setPort(portName);
+// Records a lost established session, falling back to stderr if logging fails.
+void SerialTransport::logConnectionLoss(std::string_view port, std::string_view detail) noexcept {
+  try {
+    logEvent("CONNECTION", "LOST", port, detail);
+  } catch (const std::exception &error) {
+    std::cerr << "UART connection lost on " << port << ": " << detail << " (" << error.what()
+              << ")\n";
+  }
 }
 
-void AsyncSerial::setPortBaudrate(unsigned baudrate) {
-    std::lock_guard<std::mutex> lock(port_mutex_); 
-
-    port_.setBaudrate(baudrate);
+// Writes an event with optional port and error detail.
+void SerialTransport::logEvent(std::string_view event, std::string_view status,
+                               std::string_view port, std::string_view detail) {
+  openLog();
+  log << logTimestamp() << ' ' << event;
+  if (!port.empty()) {
+    log << std::format(" port={:?}", port);
+  }
+  log << " status=" << status;
+  if (!detail.empty()) {
+    log << std::format(" detail={:?}", detail);
+  }
+  finishLogLine();
 }
 
-bool AsyncSerial::open() {
-    try {
-        port_.open();
-    } catch (const serial::SerialException &e) {
-        std::cerr << "SerialException: " << e.what() << '\n';
-        return false;
-    } catch (const serial::IOException &e) {
-        std::cerr << "IOException: " << e.what() << '\n';
-        return false;
-    }
-
-    if (!port_.isOpen()) {
-        return false;
-    }
-
-    running_ = true;
-    // Launch reader and writer thread
-    reader_ = std::thread(&AsyncSerial::readerLoop, this);
-    writer_ = std::thread(&AsyncSerial::writerLoop, this);
-
-    return true;
+// Formats the decoded fields and then writes each observed byte in hexadecimal.
+void SerialTransport::logFrame(std::string_view direction, const UartFrame &message,
+                               std::span<const std::uint8_t> bytes) {
+  log << logTimestamp()
+      << std::format(" {} {} pump_id={} size={} bytes=", direction, messageName(message),
+                     message.deviceId, message.size);
+  for (const auto byte : bytes) {
+    log << std::format(" {:02X}", byte);
+  }
+  finishLogLine();
 }
 
-void AsyncSerial::close() {
-    running_ = false;
-    cv_.notify_all(); // writer wake up (if it waiting)
-
-    if (reader_.joinable()) reader_.join();
-    if (writer_.joinable()) writer_.join();
-
-    if (port_.isOpen()) port_.close();
-}
-
-AsyncSerial::~AsyncSerial() {
-    running_ = false;
-    cv_.notify_all(); // writer wake up (if it waiting)
-
-    if (reader_.joinable()) reader_.join();
-    if (writer_.joinable()) writer_.join();
-
-    if (port_.isOpen()) port_.close();
-}
-
-void AsyncSerial::sendMessage(const UART_Message &data) {
-    {
-        std::lock_guard<std::mutex> lock(write_queue_mutex_);
-        write_queue_.push(data);
-    }
-    cv_.notify_one(); // write thread wake up
-}
-
-bool AsyncSerial::hasMessage() {
-    std::lock_guard<std::mutex> lock(read_queue_mutex_);
-
-    return !read_queue_.empty();
-}
-
-std::optional<UART_Message> AsyncSerial::getMessage() {
-    std::lock_guard<std::mutex> lock(read_queue_mutex_);
-
-    if (read_queue_.empty()) {
-        return std::nullopt;
-    }
-
-    std::optional<UART_Message> Tmp{read_queue_.front()};
-    read_queue_.pop();
-
-    return Tmp;
-}
-
-void AsyncSerial::popMessage() {
-    std::lock_guard<std::mutex> lock(read_queue_mutex_);
-
-    if (!read_queue_.empty()) {
-        read_queue_.pop();
-    }
-}
-
-void AsyncSerial::readerLoop() {
-    port_.flushInput(); // Flush input data buffer
-
-    while (running_) {
-        try {
-            // Читаем все уже пришедшие байты (неблокирующий вызов благодаря available
-
-            std::lock_guard<std::mutex> lock(port_mutex_); 
-            size_t available = port_.available(); 
-            if (available >= UART_Message::MESSAGE_SIZE) {
-                std::vector<uint8_t> RxData;
-            
-                size_t received = port_.read(RxData, UART_Message::MESSAGE_SIZE);
-                if (received == UART_Message::MESSAGE_SIZE) {
-                    std::lock_guard<std::mutex> lock(read_queue_mutex_);
-                    read_queue_.push(UART_Message{RxData});
-                }
-            } else {
-                // Если данных нет, немного спим, чтобы не грузить процессор
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "Uart reading error: " << e.what() << std::endl;
-            // TODO try to reconnect to current port
-            running_ = false;
-            break;
-        }
-    }
-}
-
-void AsyncSerial::writerLoop() {
-    port_.flushOutput(); // Flush output buffer before start sending data
-
-    while (running_) {
-        UART_Message data;
-
-        {
-            std::unique_lock<std::mutex> lock(write_queue_mutex_);
-            cv_.wait(lock, [this] {
-                return !write_queue_.empty() || !running_;
-            });
-            if (!running_) break;
-            data = write_queue_.front();
-            write_queue_.pop();
-        }
-
-        try {
-
-            std::cerr << "Send data: \n";
-            for (const auto &II : data.to_vector()) {
-                std::cerr << static_cast<int>(II) << '\n';
-            }
-
-            port_.write(data.to_vector());
-        } catch (const std::exception& e) {
-            std::cerr << "UART port write error: " << e.what() << std::endl;
-        }
-    }
+// Flushes the log so write failures surface during the current event.
+void SerialTransport::finishLogLine() {
+  log << '\n' << std::flush;
+  if (!log) {
+    throw std::runtime_error("Не удалось записать событие в monitor.log");
+  }
 }

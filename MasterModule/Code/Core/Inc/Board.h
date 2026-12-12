@@ -1,12 +1,6 @@
-/**
- ******************************************************************************
- * @file    Board.h
- * @brief   Инициализация платы MasterModule: тактирование, GPIO, CAN, UART.
- *
- * Владеет дескрипторами периферий (hcan, huart1). Вся параметризация —
- * в BoardConfig.h.
- ******************************************************************************
- */
+// Initializes the MasterModule board clock, GPIO, CAN, and UART.
+// The board module owns the peripheral handles (hcan and huart1).
+// BoardConfig.h supplies all configuration values.
 
 #ifndef BOARD_H
 #define BOARD_H
@@ -17,21 +11,16 @@ extern "C" {
 
 #include "stm32f1xx_hal.h"
 
-/* Дескрипторы периферий (определены в Board.c) */
+// CAN1 HAL handle shared by the main loop and CAN interrupt handlers.
 extern CAN_HandleTypeDef hcan;
+// USART1 HAL handle shared by the main loop and Monitor UART interrupts.
 extern UART_HandleTypeDef huart1;
 
-/**
- * @brief  Полная инициализация платы.
- *         HAL_Init + тактирование + GPIO + CAN + UART.
- *         Вызывается один раз из main() до всей прикладной инициализации.
- */
-void Board_Init(void);
+// Initializes HAL, clocks, GPIO, CAN, and UART once at application startup.
+void initBoard(void);
 
-/**
- * @brief  Аварийная остановка: IRQ отключены, бесконечное ожидание.
- */
-void Error_Handler(void);
+// Disables interrupts and halts indefinitely after an unrecoverable error.
+void haltOnBoardError(void);
 
 #ifdef __cplusplus
 }

@@ -1,42 +1,40 @@
 #include "OperationBuffer.hpp"
 
-// Add operation to buffer
-// Returns false if buffer is full
-bool OperationBuffer::push(const Operation& op) {
-    if (isFull()) {
-        return false;
-    }
-    
-    operations[tail] = op;
-    tail = (tail + 1) % CAPACITY;
-    count++;
-    
-    return true;
+// Copies the operation into the write slot and advances the tail.
+bool OperationBuffer::push(const PumpOperation &operation) {
+  if (isFull()) {
+    return false;
+  }
+
+  operations[tail] = operation;
+  tail = (tail + 1) % CAPACITY;
+  count++;
+
+  return true;
 }
 
-// Get pointer to next operation for execution
-// Returns nullptr if buffer is empty
-Operation* OperationBuffer::peek() {
-    if (isEmpty()) {
-        return nullptr;
-    }
-    
-    return &operations[head];
+// Exposes the read slot while leaving its index and count unchanged.
+PumpOperation *OperationBuffer::peek() {
+  if (isEmpty()) {
+    return nullptr;
+  }
+
+  return &operations[head];
 }
 
-// Remove completed operation from buffer
+// Advances the read index without touching the write index.
 void OperationBuffer::pop() {
-    if (isEmpty()) {
-        return;
-    }
-    
-    head = (head + 1) % CAPACITY;
-    count--;
+  if (isEmpty()) {
+    return;
+  }
+
+  head = (head + 1) % CAPACITY;
+  count--;
 }
 
-// Clear entire buffer
+// Resets both indices and marks the buffer empty.
 void OperationBuffer::clear() {
-    head = 0;
-    tail = 0;
-    count = 0;
+  head = 0;
+  tail = 0;
+  count = 0;
 }

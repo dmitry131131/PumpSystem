@@ -1,15 +1,21 @@
-// Connection with CAN interface to master chip
-
 #pragma once
 
 #include <SPI.h>
 #include <mcp2515.h>
 
-#include "BusConnectionConfig.h"
+#include "CANProtocol.h"
 
-MCP2515::ERROR CANInitialization(MCP2515& mcp2515);
-bool ReadQueuedCANMessage(can_frame& frame);
-bool QueueCANMessage(const can_frame& frame);
-MCP2515::ERROR CANTxRuntime(MCP2515& mcp2515);
-bool QueueAttendanceResponse(PumpState state);
-bool QueueSwitchEventMessage(MessageType msgType);
+// Configures the controller to receive addressed frames and enables RX interrupts.
+MCP2515::ERROR initCan(MCP2515 &controller);
+
+// Copies and removes one received CAN frame, or returns false if the queue is empty.
+bool dequeueCanFrame(can_frame &frame);
+
+// Advances the transmit queue and cancels expired hardware transmissions.
+void serviceCanTx(MCP2515 &controller);
+
+// Queues a 7-byte pump registration request for the current session.
+bool queueCanRegistration(uint32_t session);
+
+// Queues an 8-byte reply or limit notification. Returns false if the queue is full.
+bool queueCanReply(uint8_t type, uint8_t seq, uint8_t value, uint32_t session);

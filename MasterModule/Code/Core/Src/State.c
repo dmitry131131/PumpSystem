@@ -1,33 +1,34 @@
-/**
- ******************************************************************************
- * @file    State.c
- * @brief   Определения глобального состояния приложения (см. State.h).
- ******************************************************************************
- */
+// Defines the global application state declared in State.h.
 
 #include "State.h"
 
-/* ------------------------------- CAN ------------------------------------- */
+// CAN
 
-uint32_t TxMailbox = 0;
-uint32_t CAN_Error = 0;
-HAL_StatusTypeDef HAL_Error;
-fifo_t CANRxFIFO = NULL;
-fifo_t CANTxFIFO = NULL;
+// Latest CAN error flags captured in the HAL error callback.
+uint32_t canError = 0;
+// Status of the latest tracked HAL call, retained for diagnostics.
+HAL_StatusTypeDef halError;
+// CAN frames queued by the RX interrupt for the main loop.
+fifo_t canRxQueue = NULL;
 
-/* ------------------------------- UART ------------------------------------ */
+// UART
 
-UART_Message UARTRxTmpMessage = {};
-UART_Message UARTTxTmpMessage = {};
-fifo_t UARTRxFIFO = NULL;
-fifo_t UARTTxFIFO = NULL;
+// UART frame kept alive until the interrupt-driven transmission completes.
+UartFrame uartTxFrame = {};
+// Complete UART frames queued by the RX interrupt for the main loop.
+fifo_t uartRxQueue = NULL;
+// UART frames waiting to be sent to Monitor by the main loop.
+fifo_t uartTxQueue = NULL;
 
-/* ----------------------------- Приложение -------------------------------- */
+// Application
 
-int RegisteredByMonitor = 0;  // TODO bool
+// Nonzero while the Monitor UART session is registered.
+int registeredByMonitor = 0;
 
-// TODO Rewrite this to Hash Table
-struct PumpList Pumps = {};
+// Registry of known pumps, including pumps currently marked offline.
+struct PumpList pumps = {};
 
-int NeedToUartActions = 0;
-int NeedToCANAction = 0;
+// Flag set by the bus signal interrupt. The current main loop polls UART directly.
+int needUartActions = 0;
+// Reserved CAN work flag. The current main loop polls its CAN queue directly.
+int needCanAction = 0;
